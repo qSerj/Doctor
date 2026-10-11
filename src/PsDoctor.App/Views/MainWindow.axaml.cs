@@ -40,6 +40,11 @@ public sealed partial class MainWindow : Window
     private string? episodeSession;
     private long episodeAfter;
     private bool videoAdvice;
+    private readonly DiskWarningLog warningLog = new();
+    private IReadOnlySet<string> diskWarned = new HashSet<string>();
+    private IReadOnlyList<DiskSpace> lowDisks = [];
+    private readonly List<DiskWarningWindow> diskNotices = [];
+    private bool diskChecking;
 
     /// <summary>Сколько мастер ждёт наблюдателя с меткой, прежде чем записать её у себя и идти дальше.</summary>
     private static readonly TimeSpan IncidentTimeout = TimeSpan.FromSeconds(5);
@@ -48,6 +53,7 @@ public sealed partial class MainWindow : Window
     private static TimeSpan Now => TimeSpan.FromMilliseconds(Environment.TickCount64);
 
     public string TrayStatus => hang.NotResponding(Now) ? "ProShow не отвечает" :
+        lowDisks.Count > 0 ? "Мало места на диске" :
         videoAdvice ? "Есть совет" :
         diagnosticSession is not null ? "Наблюдение за ProShow" :
         analysis?.Findings.Count > 0 ? "Есть рекомендации" :
@@ -80,6 +86,7 @@ public sealed partial class MainWindow : Window
         // Не отвечающий ProShow главнее всего: Оля видит, что это замечено, и знает, куда нажать.
         var (tone, icon, title, hint) =
             hang.NotResponding(Now) ? ("warn", "IconWarning", "ProShow не отвечает", "Бывает при загрузке больших файлов. Если не пройдёт — нажмите «Решить проблему».")
+            : lowDisks.Count > 0 ? ("warn", "IconDisk", "Мало места на диске", "Когда место кончится, ProShow не сможет сохранить проект или дописать фильм.")
             : videoAdvice ? ("warn", "IconWarning", "ProShow не показывает видео", "Doctor знает, как это исправить: нажмите «Исправить» ниже.")
             : watching ? ("watch", "IconWatch", "Идёт наблюдение", "Работайте в ProShow как обычно. Doctor записывает, что происходит.")
             : hasFindings ? ("warn", "IconWarning", "Есть рекомендации", "В проекте есть файлы, которые могут замедлять работу ProShow.")
@@ -95,13 +102,16 @@ public sealed partial class MainWindow : Window
         Control<TextBlock>("ProgramHint").Text = hint;
         Control<Button>("FinishButton").IsVisible = watching;
         Control<Border>("VideoAdviceBorder").IsVisible = videoAdvice;
+        Control<Border>("DiskAdviceBorder").IsVisible = lowDisks.Count > 0;
+        Control<TextBlock>("DiskAdviceText").Text = DiskAdvice();
+        Control<Button>("DiskCleanupButton").Classes.Set("primary", !videoAdvice);
         UpdateNextStep();
     }
 
     /// <summary>Синей бывает одна карточка — следующий шаг: закончить наблюдение, открыть, проверить или показать рекомендации.</summary>
     private void UpdateNextStep()
     {
-        var free = diagnosticSession is null && !(analysis?.Findings.Count > 0) && !videoAdvice;
+        var free = diagnosticSession is null && !(analysis?.Findings.Count > 0) && !videoAdvice && lowDisks.Count == 0;
         Control<Button>("OpenButton").Classes.Set("primary", free && (showPath is null || analysis is not null));
         Control<Button>("CheckButton").Classes.Set("primary", free && showPath is not null && analysis is null);
     }
@@ -937,6 +947,80 @@ public sealed partial class MainWindow : Window
         RefreshStatus();
     }
 
+    /// <summary>
+    /// Правило «мало места» (Э6.7), раз в минуту из трея: App смотрит несъёмные диски сам, без наблюдателя. Новое
+    /// предупреждение — уведомление поверх работы и строка в файле предупреждений; пока места мало — полоса и статус трея.
+    /// </summary>
+    public async Task CheckDisksAsync()
+    {
+        if (diskChecking) return;
+        diskChecking = true;
+        try
+        {
+            var disks = await Task.Run(FixedDisks.Read);
+            var check = LowDisk.Check(disks, diskWarned);
+            diskWarned = check.Warned;
+            lowDisks = check.Low;
+            foreach (var disk in check.Warn)
+            {
+                ShowDiskNotice(disk);
+            }
+        }
+        finally
+        {
+            diskChecking = false;
+        }
+        RefreshStatus();
+    }
+
+    private void ShowDiskNotice(DiskSpace disk)
+    {
+        var notice = new DiskWarningWindow(disk, diskNotices.Count, Icon, kind =>
+        {
+            LogDiskWarning(disk, kind);
+            if (kind == DiskWarningKinds.Cleanup)
+            {
+                OpenDiskCleanup(disk.Root);
+            }
+        });
+        notice.Closed += (_, _) => diskNotices.Remove(notice);
+        diskNotices.Add(notice);
+        LogDiskWarning(disk, DiskWarningKinds.Shown);
+        notice.Show();
+    }
+
+    private void LogDiskWarning(DiskSpace disk, string kind) =>
+        warningLog.TryAppend(new DiskWarning(DateTimeOffset.Now, kind, disk.Root, disk.FreeBytes, disk.TotalBytes));
+
+    /// <summary>Текст полосы: каждый диск, где мало места, и сколько осталось.</summary>
+    private string DiskAdvice() =>
+        "Мало места: " + string.Join(", ", lowDisks.Select(d => $"на диске {DiskWarningWindow.DiskName(d)} осталось {DiskWarningWindow.Gigabytes(d.FreeBytes)}")) +
+        ". Освободите место. Если непонятно, что удалить, позвоните.";
+
+    /// <summary>Очистка Windows — та же, что в мастере, сразу на нужном диске. Doctor через неё ничего не удаляет сам.</summary>
+    private void OpenDiskCleanup(string? root)
+    {
+        try
+        {
+            var arguments = root is { Length: > 0 } ? "/d " + root.TrimEnd('\\', '/') : "";
+            Process.Start(new ProcessStartInfo("cleanmgr.exe", arguments) { UseShellExecute = true });
+        }
+        catch (Exception error)
+        {
+            SetResult("Не удалось открыть очистку Windows: " + error.Message, "error");
+        }
+    }
+
+    private void ОткрытьОчисткуДиска(object? sender, RoutedEventArgs args)
+    {
+        var disk = lowDisks.FirstOrDefault();
+        if (disk is not null)
+        {
+            LogDiskWarning(disk, DiskWarningKinds.Cleanup);
+        }
+        OpenDiskCleanup(disk?.Root);
+    }
+
     private const string VideoManual =
         "Сделайте это в ProShow: меню Edit → Preferences, раздел Playback, отметьте «Avoid using DirectShow when possible» " +
         "и нажмите OK. Потом закройте ProShow и откройте проект снова.";
@@ -1163,7 +1247,7 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>Страница диалога: круглый значок тона, заголовок, пояснение, затем остальное содержимое.</summary>
-    private static StackPanel Page(string icon, string tone, string heading, string? text, params Control[] content)
+    internal static StackPanel Page(string icon, string tone, string heading, string? text, params Control[] content)
     {
         var titles = new StackPanel { Spacing = 4, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center };
         titles.Children.Add(new TextBlock { Text = heading, Classes = { "heading", tone } });
@@ -1184,14 +1268,14 @@ public sealed partial class MainWindow : Window
         WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false
     };
 
-    private static Button DialogButton(string text, bool primary = false)
+    internal static Button DialogButton(string text, bool primary = false)
     {
         var button = new Button { Content = text, IsDefault = primary, MinWidth = 96, HorizontalContentAlignment = Avalonia.Layout.HorizontalAlignment.Center };
         if (primary) button.Classes.Add("primary");
         return button;
     }
 
-    private static StackPanel Buttons(params Button[] buttons)
+    internal static StackPanel Buttons(params Button[] buttons)
     {
         var panel = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 4, 0, 0),
             HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right };

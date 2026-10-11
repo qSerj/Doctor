@@ -96,6 +96,7 @@ public sealed record DiskReading(DateTimeOffset Measured, DiskSpace? System, Dis
 /// <param name="History">Сводки прошлых дней — для «обычного» числа падений воркеров.</param>
 /// <param name="EventsCovered">Опрос журналов Windows охватывает весь день: закладка начата раньше его начала.</param>
 /// <param name="SessionsCovered">Журналы сеансов за день не удалены хранением.</param>
+/// <param name="Warnings">Строки файла предупреждений App (Э6.7); вне дня отбрасываются. <c>null</c> — файл не читался, раздела нет.</param>
 public sealed record DailySummaryInput(
     DateOnly Day,
     TimeSpan Offset,
@@ -110,7 +111,8 @@ public sealed record DailySummaryInput(
     long? JournalBytes,
     IReadOnlyList<DailySummary> History,
     bool EventsCovered = true,
-    bool SessionsCovered = true);
+    bool SessionsCovered = true,
+    IReadOnlyList<DiskWarning>? Warnings = null);
 
 /// <summary>Имя и число: строки сводки упорядочены, словарь в JSON порядка бы не держал.</summary>
 public sealed record NamedCount(string Name, int Count);
@@ -232,7 +234,13 @@ public sealed record EnvironmentDay(
 /// <param name="ObserverRestarts">Перезапусков наблюдателя сторожем.</param>
 /// <param name="EtwFailures">Отказов записи ETW в сеансах дня.</param>
 /// <param name="JournalBytes">Объём журналов на диске при построении.</param>
-public sealed record DoctorDay(int ObserverRestarts, int EtwFailures, long? JournalBytes);
+/// <param name="Warnings">Предупреждения, показанные Оле за день (Э6.7); <c>null</c> — файл предупреждений не читался.</param>
+public sealed record DoctorDay(int ObserverRestarts, int EtwFailures, long? JournalBytes, DiskWarningsDay? Warnings = null);
+
+/// <summary>Предупреждения App о месте за день: владелец знает, что Олю предупредили и что она нажала.</summary>
+/// <param name="ByDisk">Показы по дискам.</param>
+/// <param name="Buttons">Нажатые кнопки, <see cref="DiskWarningKinds"/>.</param>
+public sealed record DiskWarningsDay(int Shown, IReadOnlyList<NamedCount> ByDisk, IReadOnlyList<NamedCount> Buttons);
 
 /// <summary>
 /// Сводка дня (Э6.6). Только счёт: повторы между днями, связи и что делать — у того, кто читает. Оле не показывается.
@@ -311,7 +319,8 @@ public static class DailySummaries
         var doctor = new DoctorDay(
             input.ObserverRestarts.Count(Inside),
             input.Sessions.Where(s => Overlap(s, start, end) > TimeSpan.Zero || Inside(s.Started)).Sum(s => s.EtwFailures),
-            input.JournalBytes);
+            input.JournalBytes,
+            Warnings(input.Warnings, start, end));
 
         var highlights = new List<SummaryHighlight>();
         void Add(string kind, int count)
@@ -496,6 +505,20 @@ public static class DailySummaries
             .ToList();
         return new EnvironmentDay(snapshot.Id, previous.Id, sections, entries.Take(MaxEnvironmentEntries).ToList(),
             entries.Count > MaxEnvironmentEntries);
+    }
+
+    private static DiskWarningsDay? Warnings(IReadOnlyList<DiskWarning>? warnings, DateTimeOffset start, DateTimeOffset end)
+    {
+        if (warnings is null)
+        {
+            return null;
+        }
+        var day = warnings.Where(w => w.At >= start && w.At < end).ToList();
+        var shown = day.Where(w => w.Kind == DiskWarningKinds.Shown).ToList();
+        return new DiskWarningsDay(
+            shown.Count,
+            Count(shown.Select(w => w.Root.ToUpperInvariant())),
+            Count(day.Where(w => w.Kind != DiskWarningKinds.Shown).Select(w => w.Kind)));
     }
 
     private static int LowDisks(DiskReading? disks) =>

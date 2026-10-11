@@ -105,7 +105,19 @@ public static class SummaryText
         var doctor = summary.Doctor;
         writer.WriteLine($"Doctor: перезапусков наблюдателя {Number(doctor.ObserverRestarts)}, отказов ETW {Number(doctor.EtwFailures)}"
             + (doctor.JournalBytes is { } bytes ? $", журналы {Gigabytes(bytes)} ГБ." : "."));
+        if (doctor.Warnings is { Shown: > 0 } warnings)
+        {
+            writer.WriteLine($"Предупреждения Оле о месте: {Number(warnings.Shown)} ({string.Join(", ", warnings.ByDisk.Select(d => $"{d.Name} ×{Number(d.Count)}"))})"
+                + (warnings.Buttons.Count > 0 ? $"; нажато: {string.Join(", ", warnings.Buttons.Select(b => $"{WarningButton(b.Name)} ×{Number(b.Count)}"))}." : "; кнопок не нажимали."));
+        }
     }
+
+    private static string WarningButton(string kind) => kind switch
+    {
+        DiskWarningKinds.Cleanup => "«Открыть очистку диска»",
+        DiskWarningKinds.Dismissed => "«Понятно»",
+        _ => kind,
+    };
 
     private static string Highlight(SummaryHighlight highlight, DailySummary summary) => highlight.Kind switch
     {

@@ -94,7 +94,17 @@ public sealed partial class App : Application
             };
             statusTimer.Start();
             status.Header = window.TrayStatus;
-            desktop.Exit += (_, _) => { statusTimer.Stop(); tray.Dispose(); };
+            // Раз в минуту и сразу при старте — место на несъёмных дисках (Э6.7): App смотрит сам, без наблюдателя.
+            async Task CheckDisksAsync()
+            {
+                await window.CheckDisksAsync();
+                status.Header = window.TrayStatus;
+            }
+            var diskTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
+            diskTimer.Tick += async (_, _) => await CheckDisksAsync();
+            diskTimer.Start();
+            Dispatcher.UIThread.Post(async () => await CheckDisksAsync());
+            desktop.Exit += (_, _) => { statusTimer.Stop(); diskTimer.Stop(); tray.Dispose(); };
         }
 
         base.OnFrameworkInitializationCompleted();

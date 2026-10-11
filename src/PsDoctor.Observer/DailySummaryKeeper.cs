@@ -44,6 +44,7 @@ public sealed class DailySummaryKeeper : IDisposable
     private readonly ObservationService service;
     private readonly Func<IReadOnlyList<WindowsEvent>>? events;
     private readonly string? watchdogLog;
+    private readonly Func<IReadOnlyList<DiskWarning>>? warnings;
     private readonly Func<DateTime> utcNow;
     private readonly Func<DateOnly, TimeSpan> offsetOf;
     private readonly string directory;
@@ -54,13 +55,15 @@ public sealed class DailySummaryKeeper : IDisposable
     /// <param name="events">Найденные события журналов Windows; <c>null</c> — журналы не читаются (не Windows).</param>
     /// <param name="watchdogLog">Журнал сторожа; <c>null</c> или нет файла — перезапусков не было.</param>
     /// <param name="offsetOf">Смещение часового пояса машины в начале дня; по умолчанию — местный пояс.</param>
+    /// <param name="warnings">Строки файла предупреждений App о месте (Э6.7); <c>null</c> — раздела в сводке нет.</param>
     public DailySummaryKeeper(ObservationService service, Func<IReadOnlyList<WindowsEvent>>? events, string? watchdogLog,
-        Func<DateTime>? utcNow = null, Func<DateOnly, TimeSpan>? offsetOf = null)
+        Func<DateTime>? utcNow = null, Func<DateOnly, TimeSpan>? offsetOf = null, Func<IReadOnlyList<DiskWarning>>? warnings = null)
     {
         ArgumentNullException.ThrowIfNull(service);
         this.service = service;
         this.events = events;
         this.watchdogLog = watchdogLog;
+        this.warnings = warnings;
         this.utcNow = utcNow ?? (() => DateTime.UtcNow);
         this.offsetOf = offsetOf ?? (day => TimeZoneInfo.Local.GetUtcOffset(day.ToDateTime(TimeOnly.MinValue, DateTimeKind.Local)));
         directory = Path.Combine(service.DataDirectory, DirectoryName);
@@ -244,7 +247,8 @@ public sealed class DailySummaryKeeper : IDisposable
             sources.JournalBytes,
             history,
             EventsCovered: events is not null && start >= coverage.EventsSince,
-            SessionsCovered: start >= coverage.SessionsSince));
+            SessionsCovered: start >= coverage.SessionsSince,
+            Warnings: sources.Warnings));
     }
 
     private void Save(DailySummary summary)
@@ -353,7 +357,8 @@ public sealed class DailySummaryKeeper : IDisposable
         IReadOnlyList<DateTimeOffset> Restarts,
         IReadOnlyList<MachineReading> Readings,
         Coverage Coverage,
-        long JournalBytes)
+        long JournalBytes,
+        IReadOnlyList<DiskWarning>? Warnings)
     {
         public static Sources Load(DailySummaryKeeper keeper) => new(
             keeper.events?.Invoke() ?? [],
@@ -361,7 +366,8 @@ public sealed class DailySummaryKeeper : IDisposable
             keeper.Restarts(),
             keeper.Readings(),
             keeper.LoadCoverage(),
-            keeper.service.JournalBytes());
+            keeper.service.JournalBytes(),
+            keeper.warnings?.Invoke());
     }
 }
 

@@ -324,4 +324,44 @@ public sealed class DailySummaryTests
     {
         Assert.Equal(имя, DailySummaries.ImageName(параметр));
     }
+
+    [Fact]
+    public void Сводка_дня_считает_предупреждения_о_месте_за_день()
+    {
+        const long Гб = 1024L * 1024 * 1024;
+        DiskWarning Строка(DateTimeOffset когда, string вид, string корень = @"C:") => new(когда, вид, корень, 8 * Гб, 500 * Гб);
+
+        var сводка = DailySummaries.Build(Вход() with
+        {
+            Warnings =
+            [
+                Строка(В(10), DiskWarningKinds.Shown),
+                Строка(В(10, 5), DiskWarningKinds.Cleanup),
+                Строка(В(15), DiskWarningKinds.Shown, @"d:"),
+                Строка(В(15, 1), DiskWarningKinds.Dismissed, @"d:"),
+                Строка(В(23, 59, деньМесяца: 4), DiskWarningKinds.Shown),
+                Строка(В(0, 1, деньМесяца: 6), DiskWarningKinds.Shown),
+            ],
+        });
+
+        var предупреждения = сводка.Doctor.Warnings!;
+        Assert.Equal(2, предупреждения.Shown);
+        Assert.Equal(new[] { new NamedCount(@"C:", 1), new NamedCount(@"D:", 1) }, предупреждения.ByDisk);
+        Assert.Equal(new[] { new NamedCount(DiskWarningKinds.Cleanup, 1), new NamedCount(DiskWarningKinds.Dismissed, 1) }, предупреждения.Buttons);
+        Assert.Null(DailySummaries.Build(Вход()).Doctor.Warnings);
+    }
+
+    [Fact]
+    public void Сводка_с_предупреждениями_проходит_JSON_туда_и_обратно()
+    {
+        var сводка = DailySummaries.Build(Вход() with
+        {
+            Warnings = [new DiskWarning(В(10), DiskWarningKinds.Shown, @"C:", 1, 2)],
+        });
+
+        var обратно = DailySummaryJson.Deserialize(DailySummaryJson.Serialize(сводка));
+
+        Assert.Equal(1, обратно.Doctor.Warnings!.Shown);
+        Assert.Equal(@"C:", Assert.Single(обратно.Doctor.Warnings.ByDisk).Name);
+    }
 }

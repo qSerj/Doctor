@@ -81,6 +81,15 @@
           </Grid>
         </Button>
 
+        <!-- Мало места на диске (Э6.7): держится, пока на каком-то несъёмном диске меньше 10 ГБ. -->
+        <Border x:Name="DiskAdviceBorder" Classes="banner warn" IsVisible="False">
+          <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+            <PathIcon Data="{DynamicResource IconDisk}" />
+            <TextBlock x:Name="DiskAdviceText" Grid.Column="1" Classes="body" VerticalAlignment="Center" TextWrapping="Wrap" />
+            <Button x:Name="DiskCleanupButton" Grid.Column="2" Content="Открыть очистку диска" Click="ОткрытьОчисткуДиска" VerticalAlignment="Center" />
+          </Grid>
+        </Border>
+
         <!-- Совет по эпизоду детектора (Э4.4): ProShow не может открыть видео. Держится, пока галка не отмечена. -->
         <Border x:Name="VideoAdviceBorder" Classes="banner warn" IsVisible="False">
           <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">

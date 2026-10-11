@@ -71,7 +71,9 @@ public static class ObserverHost
             app.Lifetime.ApplicationStopping.Register(events.Dispose);
         }
         // Дневные сводки (Э6.6) — всегда, как опрос журнала: копятся на машине, даже если инженер не заходит месяц.
-        var summaries = new DailySummaryKeeper(service, events is { } poll ? () => poll.Events() : null, WatchdogLogBeside(service.DataDirectory));
+        var warnings = new DiskWarningLog(WarningsBeside(service.DataDirectory));
+        var summaries = new DailySummaryKeeper(service, events is { } poll ? () => poll.Events() : null, WatchdogLogBeside(service.DataDirectory),
+            warnings: warnings.Read);
         app.Lifetime.ApplicationStarted.Register(summaries.Start);
         app.Lifetime.ApplicationStopping.Register(summaries.Dispose);
         var stopping = app.Lifetime.ApplicationStopping;
@@ -268,6 +270,15 @@ public static class ObserverHost
     /// </summary>
     private static string? WatchdogLogBeside(string sessions) =>
         Path.GetDirectoryName(Path.GetFullPath(sessions)) is { } observer ? Path.Combine(observer, "watchdog.jsonl") : null;
+
+    /// <summary>
+    /// Файл предупреждений App (Э6.7) — в каталоге Doctor профиля, на уровень выше каталога наблюдателя: <c>…\PsDoctor\observer\sessions</c>
+    /// → <c>…\PsDoctor\warnings.jsonl</c>. App и наблюдатель работают под одним пользователем.
+    /// </summary>
+    private static string? WarningsBeside(string sessions) =>
+        Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(sessions))) is { Length: > 0 } doctor
+            ? Path.Combine(doctor, DiskWarningLog.FileName)
+            : null;
 
     /// <summary>Сторож всегда передаёт <c>--program</c>; без него — тот же поиск, что у сторожа, но без настроек машины.</summary>
     private static IProgramLauncher DefaultLauncher(ObserverOptions options) =>
