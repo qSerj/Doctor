@@ -1,0 +1,939 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Система Doctor</title>
+<meta name="description" content="Как устроен psdoctor на 11.10.2026: машины, процессы, наблюдатель, App, Workbench, стенд и путь от сбоя до рецепта.">
+<style>
+:root {
+  --bg: #f6f5f1;
+  --surface: #ffffff;
+  --surface-2: #efede6;
+  --ink: #1d1f24;
+  --muted: #5d636e;
+  --line: #c9c6bc;
+  --accent: #2f62c9;
+  --accent-soft: #e4ecfb;
+  --ok: #2c8a52;
+  --ok-soft: #e1f2e7;
+  --warn: #b7791f;
+  --warn-soft: #fbf0dc;
+  --danger: #b5413a;
+  --danger-soft: #f8e3e1;
+  --watch: #7650b8;
+  --watch-soft: #eee7f8;
+  --host: #2f62c9;
+  --stand: #7650b8;
+  --field: #2c8a52;
+  --code-bg: #f0eee8;
+  --shadow: 0 1px 2px rgba(0,0,0,.05), 0 4px 16px rgba(0,0,0,.04);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #15171b;
+    --surface: #1e2127;
+    --surface-2: #262a31;
+    --ink: #e7e8ea;
+    --muted: #9aa1ad;
+    --line: #3b404a;
+    --accent: #7fa6f2;
+    --accent-soft: #1f2c47;
+    --ok: #6cc28f;
+    --ok-soft: #1b3326;
+    --warn: #e2b062;
+    --warn-soft: #3a2e1a;
+    --danger: #ec8a82;
+    --danger-soft: #3d2221;
+    --watch: #b49af0;
+    --watch-soft: #2d2442;
+    --host: #7fa6f2;
+    --stand: #b49af0;
+    --field: #6cc28f;
+    --code-bg: #23262d;
+    --shadow: none;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #15171b;
+  --surface: #1e2127;
+  --surface-2: #262a31;
+  --ink: #e7e8ea;
+  --muted: #9aa1ad;
+  --line: #3b404a;
+  --accent: #7fa6f2;
+  --accent-soft: #1f2c47;
+  --ok: #6cc28f;
+  --ok-soft: #1b3326;
+  --warn: #e2b062;
+  --warn-soft: #3a2e1a;
+  --danger: #ec8a82;
+  --danger-soft: #3d2221;
+  --watch: #b49af0;
+  --watch-soft: #2d2442;
+  --host: #7fa6f2;
+  --stand: #b49af0;
+  --field: #6cc28f;
+  --code-bg: #23262d;
+  --shadow: none;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 16px/1.6 "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+}
+.wrap { max-width: 1080px; margin: 0 auto; padding: 0 16px 64px; }
+a { color: var(--accent); }
+code, pre { font-family: "Cascadia Mono", Consolas, "SF Mono", Menlo, monospace; font-size: .88em; }
+code { background: var(--code-bg); padding: .08em .35em; border-radius: 4px; }
+pre { background: var(--code-bg); padding: 14px 16px; border-radius: 10px; overflow-x: auto; line-height: 1.5; margin: 0; }
+pre code { background: none; padding: 0; }
+h1, h2, h3 { line-height: 1.25; }
+h2 { font-size: 1.55rem; margin: 64px 0 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+h2 .n { color: var(--muted); font-weight: 500; margin-right: .4em; }
+h3 { font-size: 1.1rem; margin: 28px 0 8px; }
+p { margin: 10px 0; }
+.lead { font-size: 1.1rem; color: var(--muted); max-width: 760px; }
+.muted { color: var(--muted); }
+
+/* шапка */
+header.hero { padding: 48px 0 8px; display: grid; grid-template-columns: 1fr auto; gap: 24px; align-items: center; }
+.hero h1 { font-size: 2.3rem; margin: 0 0 8px; letter-spacing: -.01em; }
+.hero .meta { color: var(--muted); font-size: .92rem; }
+.portraits { display: flex; gap: 16px; }
+.portrait { text-align: center; font-size: .82rem; color: var(--muted); width: 128px; }
+.portrait img { width: 112px; height: 112px; object-fit: contain; border-radius: 20px; background: var(--surface); box-shadow: var(--shadow); border: 1px solid var(--line); padding: 6px; display: block; margin: 0 auto 6px; }
+.portrait b { color: var(--ink); display: block; }
+@media (max-width: 720px) {
+  header.hero { grid-template-columns: 1fr; }
+  .hero h1 { font-size: 1.8rem; }
+}
+
+nav.toc { margin: 24px 0 0; display: flex; flex-wrap: wrap; gap: 6px 8px; }
+nav.toc a { text-decoration: none; font-size: .88rem; padding: 4px 10px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line); color: var(--ink); }
+nav.toc a:hover { border-color: var(--accent); color: var(--accent); }
+
+/* карточки */
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px; margin: 18px 0; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; box-shadow: var(--shadow); }
+.card h4 { margin: 0 0 4px; font-size: 1rem; }
+.card p { margin: 4px 0 0; font-size: .93rem; color: var(--muted); }
+.card .tag { display: inline-block; font-size: .72rem; padding: 1px 8px; border-radius: 999px; margin-bottom: 6px; font-weight: 600; }
+.tag.host { background: var(--accent-soft); color: var(--host); }
+.tag.field { background: var(--ok-soft); color: var(--field); }
+.tag.lib { background: var(--surface-2); color: var(--muted); }
+.tag.stand { background: var(--watch-soft); color: var(--stand); }
+
+/* рисунки */
+figure.fig { margin: 18px 0 8px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 14px; box-shadow: var(--shadow); overflow-x: auto; }
+figure.fig svg { display: block; width: 100%; height: auto; min-width: 680px; }
+figcaption { font-size: .88rem; color: var(--muted); margin-top: 10px; }
+
+svg .box { fill: var(--surface); stroke: var(--line); stroke-width: 1.4; }
+svg .box2 { fill: var(--surface-2); stroke: var(--line); stroke-width: 1.2; }
+svg .zone-host { fill: var(--accent-soft); stroke: var(--host); stroke-width: 1.6; }
+svg .zone-stand { fill: var(--watch-soft); stroke: var(--stand); stroke-width: 1.6; }
+svg .zone-field { fill: var(--ok-soft); stroke: var(--field); stroke-width: 1.6; }
+svg .b-host { fill: var(--surface); stroke: var(--host); stroke-width: 1.6; }
+svg .b-field { fill: var(--surface); stroke: var(--field); stroke-width: 1.6; }
+svg .b-stand { fill: var(--surface); stroke: var(--stand); stroke-width: 1.6; }
+svg .b-warn { fill: var(--warn-soft); stroke: var(--warn); stroke-width: 1.6; }
+svg .b-danger { fill: var(--danger-soft); stroke: var(--danger); stroke-width: 1.6; }
+svg .b-accent { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.6; }
+svg .b-ok { fill: var(--ok-soft); stroke: var(--ok); stroke-width: 1.6; }
+svg .b-watch { fill: var(--watch-soft); stroke: var(--watch); stroke-width: 1.6; }
+svg text { fill: var(--ink); font-family: "Segoe UI", system-ui, -apple-system, Arial, sans-serif; font-size: 14px; }
+svg .h { font-weight: 700; font-size: 15px; }
+svg .hz { font-weight: 700; font-size: 16px; }
+svg .s { font-size: 12.5px; fill: var(--muted); }
+svg .xs { font-size: 11.5px; fill: var(--muted); }
+svg .mono { font-family: "Cascadia Mono", Consolas, Menlo, monospace; font-size: 12px; }
+svg .c-host { fill: var(--host); }
+svg .c-stand { fill: var(--stand); }
+svg .c-field { fill: var(--field); }
+svg .c-warn { fill: var(--warn); }
+svg .c-danger { fill: var(--danger); }
+svg .c-accent { fill: var(--accent); }
+svg .c-watch { fill: var(--watch); }
+svg .c-ok { fill: var(--ok); }
+svg .ln { stroke: var(--muted); stroke-width: 1.5; fill: none; marker-end: url(#ah); }
+svg .ln2 { stroke: var(--muted); stroke-width: 1.5; fill: none; marker-end: url(#ah); marker-start: url(#ahs); }
+svg .ln-acc { stroke: var(--accent); stroke-width: 1.8; fill: none; marker-end: url(#ah-acc); }
+svg .ln-ok { stroke: var(--ok); stroke-width: 1.8; fill: none; marker-end: url(#ah-ok); }
+svg .ln-warn { stroke: var(--warn); stroke-width: 1.8; fill: none; marker-end: url(#ah-warn); }
+svg .ln-watch { stroke: var(--watch); stroke-width: 1.8; fill: none; marker-end: url(#ah-watch); }
+svg .dash { stroke-dasharray: 6 5; }
+svg .ah { fill: var(--muted); }
+svg .ah-acc { fill: var(--accent); }
+svg .ah-ok { fill: var(--ok); }
+svg .ah-warn { fill: var(--warn); }
+svg .ah-watch { fill: var(--watch); }
+svg .dot { fill: var(--accent); }
+svg .pill { fill: var(--accent); }
+svg .pill-t { fill: #fff; font-weight: 600; }
+
+/* таблицы */
+.tbl { overflow-x: auto; margin: 14px 0; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; font-size: .92rem; }
+th, td { text-align: left; vertical-align: top; padding: 9px 12px; border-bottom: 1px solid var(--line); }
+th { background: var(--surface-2); font-weight: 600; white-space: nowrap; }
+tr:last-child td { border-bottom: none; }
+
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+.chip { font-family: "Cascadia Mono", Consolas, Menlo, monospace; font-size: .8rem; padding: 2px 9px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line); }
+.chip.g1 { border-color: var(--host); color: var(--host); }
+.chip.g2 { border-color: var(--watch); color: var(--watch); }
+.chip.g3 { border-color: var(--ok); color: var(--ok); }
+.chip.g4 { border-color: var(--warn); color: var(--warn); }
+.chip.g5 { border-color: var(--danger); color: var(--danger); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: .86rem; color: var(--muted); margin: 6px 0; }
+.legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; background: currentColor; }
+
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+@media (max-width: 760px) { .two { grid-template-columns: 1fr; } }
+
+.note { border-left: 4px solid var(--accent); background: var(--accent-soft); padding: 10px 14px; border-radius: 0 10px 10px 0; margin: 14px 0; }
+.note.warn { border-color: var(--warn); background: var(--warn-soft); }
+.note.ok { border-color: var(--ok); background: var(--ok-soft); }
+
+ul.inv { list-style: none; padding: 0; margin: 12px 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 10px; }
+ul.inv li { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; font-size: .94rem; }
+ul.inv li b { display: block; margin-bottom: 2px; }
+
+.st { display: inline-block; font-size: .74rem; font-weight: 600; padding: 1px 8px; border-radius: 999px; white-space: nowrap; }
+.st.done { background: var(--ok-soft); color: var(--ok); }
+.st.field { background: var(--accent-soft); color: var(--accent); }
+.st.work { background: var(--warn-soft); color: var(--warn); }
+.st.next { background: var(--surface-2); color: var(--muted); }
+.st.off { background: var(--danger-soft); color: var(--danger); }
+
+footer { margin-top: 64px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: .88rem; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="ah" d="M0,0 L10,5 L0,10 z"/></marker>
+    <marker id="ahs" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="ah" d="M0,0 L10,5 L0,10 z"/></marker>
+    <marker id="ah-acc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="ah-acc" d="M0,0 L10,5 L0,10 z"/></marker>
+    <marker id="ah-ok" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="ah-ok" d="M0,0 L10,5 L0,10 z"/></marker>
+    <marker id="ah-warn" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="ah-warn" d="M0,0 L10,5 L0,10 z"/></marker>
+    <marker id="ah-watch" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="ah-watch" d="M0,0 L10,5 L0,10 z"/></marker>
+  </defs>
+</svg>
+
+<div class="wrap">
+
+<header class="hero">
+  <div>
+    <h1>Doctor: как устроена система</h1>
+    <p class="lead">ProShow Producer умер вместе с Photodex, но на нём до сих пор зарабатывают. Doctor не переписывает программу, а обслуживает её снаружи: молча собирает улики на машине монтажёра, помогает инженеру с агентом найти причину и возвращает найденное монтажёру одной фразой и одной кнопкой.</p>
+    <p class="meta">Состояние на 11.10.2026, ветка <code>main</code>, коммит <code>231f4fe</code>. Сведено из README компонентов, <a href="architecture.md">architecture.md</a>, <a href="plan.md">plan.md</a> и <a href="vision.md">vision.md</a>.</p>
+  </div>
+  <div class="portraits">
+    <div class="portrait"><img src="data:image/webp;base64,UklGRnYuAABXRUJQVlA4WAoAAAAQAAAA7wAA7wAAQUxQSHIPAAABHANp2yz+ZW+/hoiYgHwZcOSlX6c3bPsUSe3/r2Zgl8XdLe7u7u7u7u7uhh684+5O3N2VnYF4IO4JyeIE32Xv+37Q1TJV1f1+fz6PImICPNe25EiybVtrY8jGZnNXNyu77SJmZnOB0Ri51lIRUVFR9VWOiAkw/wsv1Xft07dP3769enXv0K7830vnoevseOwl1z38/GsffvHTX5P/mjz5jz9++/aLj15//u6rTz9825X7Nvz30GPN/S9/4P2fZi1WTRf+M+nN287YafnOBa9u2X1HvfVHs6wkakjZ5/702oi9lqkvaEMOumP8bEkiHKYk/fvpjbsNKVzLn/nmDEmCl5I04+3Tly9QPQ97da4kJKXVwmgMGWFsHABKmvvm8QOL0Sqjf5WE5EwfYaZxUUlNd21SLjyr3jtXQjw9tQGQWt89sH2hGXTTvxLi6bGNAKVPj+hYWMpH/SbBSv8jVkqf7VFQBj0jAQDdhLUWZAwA8YV1ish634pwBwlrYAVIgJpzcUPh2LxJiNJNuGMFIL23esFYu0kAQFeT0E0A0PRjCkW3zwSnGEeHII1sWyCGCSA9oLMASOrBhsKw/ExGXLbQdVAPNhSFawV3gIiv0G2lYtDxuwhcIQl4Q51SDNZopkPRCKwkQMIZQnPWLQT7CADoIGBBkqSOEHqnvgic5goApCCTwBXqwCJwQYSOAIwF6AVUaSgA57iFGKuNpDMEWzcvAEc6hkS0gASdgS4rAJuDANxgdq4CgJ4tAH3+EQC4QJIAfKu0yT/zkiOxAGKAGAAufdlQAA6la4iLknRsQl0B6DtVriGOVsdeMgVwu8UE6G7H4MiwIvCAkBcEuX0B6PuPADqGsl6gn7oWgD1Et1y4BNBoUwBvE0Hn1Ds0bekC0Ol7IUcuNwVwgxa6ls8D9E2PInC24BGjAC7c3hTBF/2ZjsjqRaD7rzkCnVAE1mkmQGeByx4qAocKYG0RIKCoUhzCyGd1BeAqB2KVspQHTRlQAB4UgKzAic05bFk3/8ofZAA7YwHFtcc64Qntln9tvhXA5IiPqRcEbOQMAeiEXCstucfF193zL51SMG4htD9ySY71Pun9WZJEpEE8/cSTkWtzq/NZv0pCfAoCoI8sOdB0X15tPF5C4jiAgaTvkZw6bZ6QMo6hAHAfkUdzqTRcQmZEGMROy4O5NEwEAMamQhA4MLZHff6cIgJg5oFojmD+n5+PPX6pfNlonsBaBo+SNOORjXOk/n2hJsiGRzBilRbd1Tc3DhBrwySwKzAEYAggTdwkJ9qNE2pkR2Jx6gJDAM3ePR82a2UNgDjEOhKISHeABCRAxkBztsmFMUJNkBmnqNmABHaAAKBfBuZA/acR1gBAhGQyzsiqClahgjTxur8UvsHTHQAsZDJA5dTmCLbuEL61mlmLtSQwQ8WDhD3w5a264G3KCFxx784DgK2bBG+TmrB4gFv0BBodvJXnR1gTS7JKdQOGeOSDUui6/qwa5HupJdI5tuuP7qEzT7hFrNKdAF2wnNS85YO3fwSZQFateIb1lkVrBK/TZ7IhKlDgAjNTUEqnQQtXDZ7ZZREBImkFOhRDwC1jaghzRLOGhs88LjBZfCIFcMMQwCLhHPVt+/Bt8RdBMkZAj0DNLfZsgAOgB0zw120SaHeMBhVkyy0OAHLn4A38VkilFFvsUiX0LGvCqlD40tgQutJYAYAFNlXQLYhcQZfY6kIGdAEq5UX8zzYm9Fu3EgATiEXAIoGJi5GbgCXYATRiV/XLr03o694UQDvcqJK4SQMKW9Kpfvnt94O3PQiSAGKASTZQop4poAYKRq5ffv+T4I0VEjCGNrdrLMTmZwRXrMKX34Ru4LRsIBLoIkhV1gY1sxzl1PzPNoHbTwBtyEQgMyLCMNh2dwwsfPmsU9huEIAEJGNoieGU+4En0gQdHLTSu5GEWdiWNyjsCHiKMHmjHLKOP8TQkrjg4UwjWw6DpMm8FULWb6qNZCpOkQgYFnaZYJLq2JANmWmhHQBpQkAHS2fgPufCnTtDNnhGKqRqjYCd7gyIKNH1Xilg/aclQtodVkFB4hHCBk1ufN85YF1/tQBESlNQIQsltR1UIEhJFUgAeqYMCFibSkzqGhhmeIoeOwgXNjVziYCZu1ORi2dUF69wMSRjWzOGhuyAJCQjWhLMI2PwCHvkFgGlbPZ335D1+1sAmD2lwUEV6FIF3JvUIWTmLgGs5S1uxYK9AO0xr5mgrzmftRnPsp/YDYDxttFhM9cLCAdNutgKZEHtF7hePygngAOIIQDNHBo4s9VcAXHwh2U+ABJAAgJ61gR//7kCgAiAW1gvIGKTkDuFz+w0VQn4WZAB9UbbHDDrNkoEAPpKfAFTgVq0scnFjidPlOiRi1fGIQIAGmbystOujzczOzimeBmAiF5vyA1jhv4rr261kIwA0OeDTI5u1srsjOAEL6DeG2LydD+hBitrH95DkohK93QxuXpEzVygCbiEiJd+O9Lk7MECUBvRjAgCeljPMUJJk4f1N3m7mwigNmXywA0CBhFT3jixv8nf9Zv9ALYAFcAh+nnLASaX+zcJAG5IS6FDATWanC6/65SgO2w4FtAbeWUujIMhdF4AQGNza9lZckmaIwdHrsktMzwCOkMDjQwUcDRA7ZlfPScqwhgFpS7rKELTBuaXWW+yyDom3PCGsSbPV31PXwDvjC5s2TTXTP1uv/MahyFGz5bzzZhf/eMLXEA8CLGavZrJ+1/+9Q4BR8dQp5h877Pj1X/5G3fMt0hjSnk24Mgn/5S++DmkWWeXTH6vf3eTJCL+CJw9fEWT2+XtX2iWkPQDEHrY5PdWb1BCrB9Tj6xczqk1n1gsAiAjxqACPAuA5r9/4uAc6nz1HBEAowBXFijBaxCVNPWejcs5s/kECQCYPJIaLwIgtbyze9scabhmgQCASUDqAeFTSFoASu/vWsqLFd+UwJTYX3gOIrQBFF9aPx/2+lsAU8LqmvAi2GIBUPOv7RW+Npc0C2BygABjwPRxJAFp4k6h6/KgBDBdYiwYAY8iCbVc2zVoA98WkAppdlGekTGkxjUCtsLnQias8cK7CGjawcFa5XshSrdI74FDJIVLArXizwIAJgRAFxcvYgKkG+tDtOwkAQATwpqKBglvARwI6pFO4en3mQCA6ZACoABPcASopzqGpuFlIRUZYRSU2NKrnAlAj7cPzEgBYOoECU9wyWTdUxeUA1oJMC2sabSUk7+NGhmSIX8JYI1ABbXEQlVhEowCWw8NR3msAKZGfCq22OJRADRr42DsSTpQLa21sAn2AIdBPwwMRMN4oSYIFOBsANBzbcNwoJhtHNOCcgboaJxHAtRpQWj7US2YJWuBuurLSGj26iHYpIWoGaiomLNDWoC+dgC1IPR2fQBuETJiOtjhqIryHFJn+9ftFwHIBACTk+EMkBtqr5nLe7dhKwEgA8QhA9hQW/QGOEA9U/btGKFGSOKOFTMtOQ6AA+SBvv0nK8QgajEiVMhQbXIanYB+6ePZkwKYpSVpAAUWO/JkvBOErvXsDbeQqor5I1ydv5Zf72ZlyXjZtZroFcAsPenXqwLADkqHDbCXH+I2tmzj1SNZsD2C/TP7AKOgD9v5NCwdrQHN0j2OUdCJPh2UimeO8oKfe3i08gIlI9b7wjECDCKgsz2qq8RBwS5HOUuBQaR+7e2POSOGoFpQRW1TjRRN1GEOoy7yqN9fitBjnaJ73eOY9Wdff8zpAiweX1QcMx2YRF3pUcNbmmLkqwRGTe7vj1m56QvrGHiVOBjQBR6Zvf4njqTVgTBmNKCfenh06P8deg9Pgk7wp8NXX+5xJnAOphHQFx282UWODYw/H3WoLxt9KcZYchYojIJzUGO9H4fNEYbVh+jCERrOA+DiLbw4tFnIAVntB9xkAAHoTh82nSPkgmcALyCg33u51+0rAYBjuUiFLsArAehI964UAPACrwSa7IFzBPR+nWvLzBBAlxcFrwScPILgonVcGyaAHvghGEBomGNdvveCAuOcPeXzdm7tTHqSwqwng83ruHWPUOgAQGc51e1nP6wSf7bnnNq8le5QoSFU4ClwjpHfurt0vgDQTYDMrvglwggu3sClp/ywCs4DJjEBOtqh9pMcEmyOXBePE74jqjEODZ0RgSP9JQfxlucc2ngx/QMsCLyGAdCEtu4cKoTBglOcCnge0C9d3TnPE9ihwmN0SFM/d0a7wtomgCkfCIBmLunOw05xhIgHDYzMXtadl9yCiB0LfK5lnCl9GA6U9BNNG+RM3aeumIQKlNj10xDQnz2d6TjRmbVSZ3+Gr5nUwZkev1joGKf4RO+VnOk72SlPKOBnBgDda5wdNNWtuMUPDsvZ7iwxIwR+9gixpTtLzozQEwguhOfoz17uLJVTPOdV4+7SMwTQPfjuAMv5Di3pDaoX+RjNW8WhoX7Jd4W3yg4NmiYAXmzO4yGMHGEc7t/kgyWvZH0GAH3X1aWev0Xgmn7HONO43HGiBYBjCl7GO/Rdd6faTvDm6peApA41Tpc+ikMxA/RuvVvmpRzgbZq7gXH8wSwIOAQLnAIFaPGVOsW4PtLGxAFwxoRjKOuWz9RDJedOySKFMyHAGXEFX6Wv+xrndxIjyMIJgjc+RL+vatxffq4syOK1lHwj9Pe6xsO6ahA4x/oaaOpmxstLY5ADiAmlftzI+Ln0DPqHTJCCFoQCIKm3ljC+3ikLvQYySIlYCxAASPd0Nt4u0yT/ao2koZB+O9j4fJzQCiARagG4h1jC6hEAm1ruGmS8Ll0rIikJG2KQCLVANAUAEAlo8xdWSR9sa3xve+V8JQHAKOKSA0wKkEAKJIGVjIv1iASk5rf3qzcB3LQiKQlIAgBJJI4wIQAQ9hRITjIB6QFiI5JmP7JRyYSx/X4vzlVwGckwIyArJJDUPP7C5U1IVzhkxEMvv/vxuHGVSmNjpdIYrVar1Uq0sTK+WqlUq9VKdXy1Or5aqVQao5VqtTq+WmlsbKw0No4b11ipVquVSrXaOK7yOyUpEwDJkJQk7BHEShInv3rOmvUmxKVSqVxKWLaXSqVyhqVo2V6KL5fK5XKpXC6VSt03O/f5nxfKmiipDbWkrAu/f/HizXubYtx1tb2vePLLqS2KJ5NkSlKJ5/5affyqg9foZAp2fb819zxj9BMfTPxjxoIW1RotC2Y1/TZx3CsPjznrgG2X69rGFPl23QevuPYWO+9z+MlnXzJ8+NWjbrj5lpuuv/6GG264duQ1l557+gmH7bfHdpuus9LQfl3blcz/iwRWUDgg3h4AAJB1AJ0BKvAA8AA+YSqRRiQioaEo9VvggAwJY278SvsAa/oEC0f8B+QHhidb7P+Wns+Vx/Hfj/2K+EvRH6b+rFyr/2fy7/0fvh/4H9i/W75GfpL2AP1d+5ntE+YD9ov2495P/KeqL+8fbN8h/9c/xHWFeg7+1Xpvf97/p/DN/X/+n+3ftJ6pp5I/t3or74Pv/26eq/4382/avyh/uv/n+BvKn1famXyH7Jfkf8L+23+E/c35c/4/gz8jv8b1Avxj+Vf4b8sv77+730m/X9olt3+29AX2h+of6P/Hfvb/pPRn/zv7f6mfX7/m+4B/P/7d/s/uA9tLwPvUfYB/o39q/9H9692j+f/9X+l/0f7p+3H9C/x3/k/zXwF/zH+vf8//D+1x///c3+5X//9139nv/+fR6Lyy4F58MzgrWlH3ofiDp+EZvVfdtqPGUCbawg3Zigj0YNImwO+xlHv/vFwOYeIn8g4KtB3yPsagGV4Cji1rrgr5aL3Daq4u/hK51rCqftkTimG6ws1HowXABYSjqv7Neqjs2DY56zTjdiMSGd+uE72erUbKtCVOu3Ycxh1icJ15mDS8VoMU++UpBkPbSjUPYL+jnDjmVCARnAn8N7Khsv4b19fuAL7QtJrWf6nah10ySZ6zr2a5d1uz6MGl5AAj5a1rfYhGeSCrBRKW6M12tCxBjJkchRnrYOHhLWAvIDpZr56Lhf8uU5LBwMDrBc8HvXN4sVcBeQQyGV4GsqRpBAD/mrkKDBKkFk7O5XY/XbsvhIP5JMSmx9cpmPFbpo6X6OtrLZkN2cdg3GA3NRMgJxvxIfZ8nIEDDmBf3lZOWcZwimcFu/68fB/8yXoahmBWLSbytvyMzR6AG955V6GPWOC1ia1Of47YE84ZD8M2je+35xhtMgRr2ISXCR5LHKJfoWo4PL//Q6Aljj5sjdJxgsKQ4TPLBl9sM/S6umq2wujtJaMsDwlq37bzPTH+L2asfVgGsNf8/uAE7EBQKlWV03zhQ/Vbb0DQLWXzVA6pJbvraWC1F7VJ3CWUdGFQ6J9luzeJYYllMEds5ZAcl75thDxV0DBJ8O4CTc+wHLKbpsgk9QnMgRlCN9qy2JWnczYjg5+5HUWG+lr4Nby0iL13nCpau2u9BMr2+oZCAjyr2jY8gckbY0BfdnbLVI1lK/xkeSPqe8+kpexBVQv6yqIDWjP8PeWhYY8TR3iApZugKpSQMQHha0h7CTH02kwDqsjinFn0u5LO3NeLw2ciDH66kC6oRYAA/twsgc5jxchHb/hsuDIOLcOkHRfeht8GGxm2NtocdOBLw8TdjTv1PZTiic3ik8uUReEa/CPuPG//hXytOu4wi/3hZIlQ4cAFzI9MD4vxPTjUA29+6mJUe4hubHDwVVo7hQs4FypdmdxS+HWcw9+Zwe64cZoJzd3B0G2U5KJaWioYsOWriDoSmMLtOdrSBPMLQN/95EUXQWL9TA3DhtF5N8/zqNDe9tuHQqJQnri2FK97/j/A0h4VC1+5jyxFvMCbwguo6IbFcY+FqiRXp8x8xtLZ7QkoWPAGDoyBHND6Go1qT0XKfXWXWjdCav39OFO2lrBmHNFRdcnHEj3/SVEOBpDBSKcAll51a0gAFz3NcIxH8/N/zC7Xc/M4cUJNCP37i1lM99mBDRHWbWNUF5finiwZSNx0y1wfPoXpPAPP7r8W/r9oln2NSrbE0CYyKK8IvvyCEgalDygtQoAKYKYRs/pescdYwHOw0OeDbWcrJj5BdFOF51EnAIr8cvj53pYkNdDeFTf/eutOO/46Ci4Xw7JlJVrbEh2jibhGQ46eQvaKw2/FV9D+9U30CU+akeFjH/w45nbEiXBNfmdOrgYIVopYsWPIMgcQb9jriWmkAAH0Suc3It9Z1YA24IueIJvJxmcLHNfxS9PQ8l9z4RFLcwEPNdl0OFOLQS8jkjdHerobiGnxvs55bLQefbNdpkvh3dNSNFBnEGdACxpSiAPKN1RTVFAS5652DT/cc0jstazd21iPcFAfDAWk4lr2LqEEZCsb/S2cRG/TStqiZ25lDfDj2Pc59bWHviYBtiXicU7APXuHIefhUeu/e/17VLAP/GmgbtzZOCkAjJuxDh8k9WB5xor7DDx0lynz5G09+DcYAWjNhgafsDT4OSF+Dbr1/Qk3319oS9YR7YyomWZHWxf3WKwG8JfB6PjGce0Oi22ofanexmxWF0HPg/4jqD8pdB5ugv/zJyT57IWqYU2wrLl6iv/W+Dy+RTSBJCScV3snCrtFELCx2PwG+BbyGa7RdHdxUtRZD4aljc0D4hAAqPIAV/MvfRAjztJrgNjD+mLURLUnKuFdl3Xu/gNFGb1B6kHJCR+GkK0d7QychLI1/7a5IMaRlgsqTEKdP2P75xa6DrQWLfXR+7rMO9zZpiscHShMadb+DKJVnzPnTY4l23BMcbz74rUzoIola9kvgpChFDGhFpt13n4yZMhD7ITFcowAoPbPX+HjCKxbmdNIpiuToHO6VVg9fMF/p+biJbyqQvEXfcwLIhs4aM5lZmOTYHnh96ALdqCrvgrbaJPCD7tGk+VRxRebjBS/IE51sd2nCxRU91k7Svm/bIu++EuTieHhs26xX38BlckGykLVPvqQR82AXIPp3/mqd3OrmX1gk6hkYLqMdf/pA8TDDNMK35TIW0fQIThfjqLEds9ehjVuAn6i5G5tFjfMYp/po343HUWdK//fA3Xi/ZbXiif+1MhhmHbDO3oFjejNJBiFuPGQlgOUzBpc/XXlYzM/AUex31DADX/fGCLgINlHTRLh6ltzb4wRIjB4or6HIuw0QnUc7G3KbUCak3QEMyrDAQ7du0nBZCobyFBX649QJAQEujDIHbKnywpzkNlEWTKvsKTKxN4I3aAxvIC7gdhDe7xx01m9m0/VUOaVIbp/deQEWtNze2N9M2+XGdpPP8wQwWSviVMvCg6uvOrKDlhmxyyDVtRuk4PUYLocpJsW/MWW0DAjcTDJ9xQQfuOC711N+pfEVk2tHe4Oqu/tLEhMRzhxwVjg598yUJ1fdAIAQdbSQUig6NMlNFqsjp582ZPOBbHvvUWOgg/lQR5rbg8zp4a4L5FYVzeU0V1ILyfZI/Z7y/8mS0h8xG/T8+uanH2U7vhTJ75HPibkKkQtBsmfyNRHCFmamT5ohpicmgASoiznQNkrnvLHNbMR3OegRotgmzUe57dPbxtqPXm53tntAUMUzqCeMAZQV/mqHla7laW/jwatVXpWnDbgUE5h+FVRGeYo6j4aAEM/4XzPRXGnlZhpqQ3git8gcTmhUdO6QjRDfbzsrfmOiVjlNTf5Rho3u0Pa/vQ6fVAgGwt45WjIWgE4K0WnZeOeA2vM6kTvhbzaLAobb5PG8mIXBew4ej43UsnLHp9P9mVvsIJWbZbd823AMVJQYOskdoJ94TfbrYAitxxYYW/tbLTUOc5uKrRfeWTxShx7Z190xCrFJwLlMTW3jr20LhMcOo4wSQO94WOtE/E6ocyur1huNRLf9uVV4lKlNrpwJtejkBh5BFjAnOEJsmDe2rHHlA4JphymLDnTnQimGFqT/G7Uds2U2ZiscgpX28FUPJn2cvNQhzbjrXUdJ4NXp9bhKMJSU7s+N/AA42xU9zBbMOBcFIn7fEPUMiRNQHfY0BDwkC5I5JEgCQ7zjwYmebriI7Yro0C3G67iau1gzFtEyreg5Vau/HpJOgzHwEFN2QuNJmXrGVLp7MWF49o6iZ4nTNSnPr0wwGvtuJ9BMGzQGAqC5DbLTqtkpNjlCkipMXNulPwaO8xVu6zjNPOyNhoXxGTH22OaaAY1xFGIxLnyjFBC03Vn8dYEizsMuP8nIsXKa4eiArxvjZmIDGHyDZU9vqcXLd7ML3NImtBI1J39m5q78Pl7ScmBWwiCm5Oudgvdv89Fe2Y/igitOOJDKJSc5bkbiRrR+zxcTaWUWcchGcmNEkgBGuoUB/tmGwFse3GTog8deVbuw9KYw4az0gcMAetq5X16XxdcReq5DX/qG+7liimga17XqZsV7YUhUUOCdORltn7rRDYTO7nNrOv5hXNPaydEPBSlKv28MVRA5aKvK5YAJNizfcQnwE/s+H0HNybwxh1/Xf/zRyqISOARroLWANRDvgXDuPB52nzxHU+pvNospRYZEwQolYIpAfwmtHPw7/Xkow9s6mSvAAoId8NodKrFOJOZxFC6HFY53N3IESf55aQgXmg1p9AN/aDVhs2S+CEYmQ60V4c64qj5M0EILAczoHScK2I2A9xZL/iHnYPWicF+yRbeygF/n1GnNYVM7tkNP4MtDYwQ6whk9b1MyoKJyG1jTFTIOD9sJOfAT1oyzXckqQATOJamkVrcfbiROMZftc3RNxnOuoeh9MzaCbV8a6YKFjz02FdUVC3tGrlA6UpK35occPQn3198E/UEPdyDHvuPTWd1nAbodNP5mZFhDML1BpbB3gfDVerkpKo74tGCT6qSvyJdOgg6qz0DLm72NxIA24ZqRocc9MjZ10EKMR2NNdVfsY40nue4Tz3v64aM72oOEmpvrCdiD1OP0HZtkL3qiqfZ5Z9JLxm+CRwERjCPxCVWUh4AHoggQ0TfkKFgWTRuyakeVKJKjMN2N57SSk2EjCj8D7UQxIGu2IrmsicGmktNgxCHnq57F0Keo1Kz9hN2BMmnI8PvIcMqUq10dFppHkkGxNgHAZpihsvHRGM6hmVJY2izGWteftKYVcQMtwzVAKQ9+EJpAA40S/V3P1u+B92vaQUxaY2QcNS8JHcxtNk5fT5igMgQcSHehYT34y/ZckxqQWpleprg71WGRCYF/U+gdyDk1IyCLs8B7RMBtA95JKbORWy806jZkc1FsRH/6TyqRCJ3FRhTFJaG3IkvqlA0FDMv2VHqLCpQWNWljtCAdPGYELZ52cc+qSVYKJOEdU0B9PpJOwBZHfW9edVq/6HpCo8CqBn4UKvbNyVPzAUyN/tbw95z4gV4FKyPNruYsAUpRlThFN5dxhJ0v4/EbecB8Q8ccG9Q5Snnj/C8TBSkXoPu3ZvO8KCfcZrtaZtTuLET/EElwaP6M6uD33G23htO70+AL5jCZjskEfbpUvyuEIUui1LYtr+spFkfqBwq0cxdqiEwAFpKUWfsx/4NFQvfoH5mXXoYP6ERZPDAWhIxORgeu1fzVe1bon8jemxECTBNxEBa9JOG3vBHw70zwryxFsia25rVKqAmADNH6xrm+RY8Jr4msOS4GQ1XKBwaLwCMN1haHNUDHmqKZe7hcZ2MsF8y/LVO4k6JZ8J0gXp9n8px8a8CJjreqw+FkFzO6/+1ucLGUIK/7lJlRJXlFWH8fKjxBjoPLGq+rJhCT/dvdSDkhHLsqlwJAf3diWcps5TdqWjX9UZ9JzoJA7ffEmCsgrdkgQVmy01e/bOm051KJ82Xv54WuHkgwbP529JYzZRXLLrG84Pp+Zlxo7dvb6/IbYH6OKt+KQxy1iEYhsfYZwt6hQnSW7h1KEreZ8qKk0gQyQtLJgpYXBP/4TDhgSFHMBnWatFPcwJgF9gDTNl5U+Slx8cls8Z10kjKiW3/27aWkwy1PqP5PVfpJKGlwtbDhlez/wz6toH8JbVWlTLQQq6xDHsnvnmObLyf1pApxjKj1SrgCcpANKsYfYZDCcwp+bGTflQex9F7wyopuW8aApBuQoqZi55rsJw68PBaqkdCdoExJhsKSdMIGlLFUBAaJMlNhL2LQl3BIH0D0jAAG6jJl8xJ67lmSmVtFPmU7KElql/lFjnjsmqOnCYlAbypxFrUtgfdVlQm6WEkeMT0rkWklw3Sexuz2eD+xRWlY8jIqMsQzfIFSMu4SSlcENY80345+7MuPdXRiR+l0MvKG2ZOf7NfeRW7VRDsYWBz2kysIxK3s7UxU44FBcWRrhIsD8gk0gM5OC888htBcblhkYQGFzpFE5YAMuq+WlzpehOFbxlgKf73I6DL82OP0yFefyfPq+LdccvEq4lhyDL/U2HmU5grvBUzpUpiFnPPMjgWF0wZf2ojc5YM8UWrwbkX87xr6XlgpDc8qMMvs+/ohz+Q0Hxc/23XoolPpwmhXE1vt5DF+v7fQtTAF2a3b+eYoGMEDnQX63hX4QXH7ukUw6fUvj00P0xD9bVZUQ0Alt+4Icm3QHW+yAjCNKPx4J92PZ/9eGtmNM5EzESZDO++711RgvGehoe6PrHf1kp3GGRrmuT/nsY8qaJyfq6WVkgb4LfwsMhsn+oahxpZuqpD3oTUDz0lYVlLnCDX0meAYVvAoEyat3XgsyeDoHozk691jKZsCmDdj5lj53BdRbdrkb6URqDO5cL6cIcbRkfzl7ksCMTWPvsPKR90PmPEZqGtYNUTvNuTRPC0CE1/bSJAW5Uyq8Q6gy2aFZAecLt3cGDvC5UuKzZn6jouXEpTLgAR1oQmYKddnq56DOhNfd82vpCZMo1vLsdiPSpouPVlwuX3jeC36Sc3eAeXOND+htpiXgWeoXvENU8Qs+rc8sAMGzZVdRX5ISsIxrnzM9n8I9XtbUBZTDoR3DDunExM7cz4kvZP1B5jIOyoqZxzVPzQO/2cGKMN+OxA9dMrN8WhWFiWjFPx/ygh7osZ5IibV6AtTXWKey3oPim1nS2ZD80AwJn+FJupbqGUm55sXPkPTE0zulvY7XcdJikpEEvI6GTKf6PD9X3m9WJs2823fJ3/2LwB/fouY0ZT7A9hYvKIUlhj6JqEX89nRz1Zgzc5MmYwh8KspK93dajzEJdK4oQ2gZQ6yEvpVDQ14zON1+jwgAT+gaGtpY1WKQgQAVtf5JJxfxYseg2YNooxgAOIBE+BYkjSZdKTpFt3FKLW9P7+aky2AL08zaYsuhULEUVW6Fs/H29kV3GjFr1ypLInovB80ZN2M3fg4djvGe6I7xdX4+OfCk7lS3zgmQkBsjP2t34vZwpRND7jmwRe/xiqaZGqdgEAkxYYD0PrnNzbPQDGx3ByGDEEn/e582OZZRVoA/jpgS89AymwUZ0PDmxkpewSPWF8rxWssHdUcKnKjtmYksA15QwLJm+UcyRmiwbh6upbiL1VwXMtuCXvUgxgDs09OXavQTil8RtH3HeGywiLqs0hWB6BVF2et6qDsXefV3wqBmIivTre+GjxTEleEm0osSQwWH4usqJG4wL8Cs+XB/ffCo4JA6BaZXtyaYdl3hid/vaZWM8zLa+yuVTg4SZ8MYHIGXukpXU3J8fdsXsdgPaMA55QqTM+KlFmkua4Zhh6fMWs6Y3OS32xYqogs8Au3Dapf/upVd2FaFRvHI5k0c976vMqpub+TTTDy24fDlonzr4b5GX4djGwbWrHVP2HxttaN74xVL5+SHl4Es27xqVeba9ORsiwvP3j9tpMuHQG//7DMNDwmxP6anvDvaYvgCGhVHsNOCTxGJlAmxSS80+x8Z6Gz2e3tDuh5+BR8kUgAOxDdwGJAv2RCGFumGDmQLBltJ4yV63e8svGegbxadWnIDO3EgLR8gAseizmUx7m/vzB7EYKNeI/BKIRdIiiDih9sfmWIjE+d/Csq3cae32G2EFVO2RmExIrwPitGuJQT4fQALmKSH49mMsBuw4z0BgljZSjOVMC/HS/kOy9F9tDRvSTYm8G2IM4jWUkzfXqjtg1woqvg1qVmZn91dlIz7zzmcdL6xpUWfyA2wX5s1sN9mbSL5tsDAky4deyfvZkpMCAsjEdY2fbDPsflCRBT9UoHbQaU4gxJxeEPzuV0tIecCQ+Rko3ozbRw97+NMj5g0g9PQgTZ2TOQng29KXwQ88UdQqOzC0auKHf6uIrj6YgIxzfB95YhkwbvIYlCgYb8KKCMPXjvTM8wRo3Z8a5dByN1TJv/OWZhooejLrmfTb6fJP5rCofxn3KFVoSoeIzH5RDIy4WXoz/ct/AVOPjJLbgvd9GimbtXGCRPfC/I9nlqlK3oZVi8PciJF+BvtrVpiQFhv4XmUntZFEiIdeXEgDsHrbpFdkf07MzVl5EBm6lfpV31bFVHXXuHo3FHqktGQ47xN9voOpBczu0jbmkL9bVlj1LHmPbbUkpLk2yUYnfxeuZLgP/myatSPbSqZLZHRX0W/fTtvYJu0Ffq42UoLH+dg6dvwCKLQMS5jcdoGu53IZSjLUDgS+EFMFuQjXq/ONNuBkwsJBHbJW8rY8fuHorItbc1sB0mz5eVvadwN7eyWfgC8jtuwPtcGkZ5/B7YUVncjJ8N39TvbWQvNoJklv27laYt9nQ1zMJabVM2rhUhs8rFiGBz9Lk49IP8bu/4PucCoiY+yhaEouoIZRcfx44smB84CC/yHzonJ62ouxfS4vXsMu6x3zEkuEqOc5aZ78ujVATUT65Y5q0iHdmdYAvUNg5tLXmcCm2+UtVbQEBcXu/HTbdi6yCSr0gQNx/OAaEwRuYlwh31ZLxDtZJk8tJUSM9OBF8UalRh6uJ4kuDF4d151zEtEp/FAWB5/7W/9g60t1loaUM9k339gMD8IZXXynvs5yTVoC/dtU4ZINT2/hLoOn34c8/zleoP3h3XBL6vPg+jSf1NmnYRz6BrIuU+4lLB/NjcUQT6dldthq/d660HJM56Ot+oz0R20r/ZafdFCz30wTkRBzxE75PI6UISCw62oxl4yESiKxJM68zlOJ8dgipwfWG1pmhHf2as+WZhpvrw4+crjSJpAU0RXesRT/xYDmcO6Ztu8TYf265n1WLMFQDQq76UdhuqNcZnzlUc/NxUf9hq4Xv5xdmRCBktzDfbFP0fwDCmRi4VhfmldZp3RA+2P7DYZQlCfb3QXJPebTBz+3hWGxKHWJ8G0tOLKeQPqeYrXiflyZk+DXOgo/09/Hdj+SsUJ7t/4cZ7azfH2KIudDZovqvD1XFZgHmSKlHzxebkb6L52D+MCUjsO4l1PXji8L6fKsonEQavdcQzNEBmEcCYfpBIz3hPmk8NyB8mhRY02FzFey5X/1OklPuDUkoJ6gyJKrH4u/Tlco2wAMucCEi1Xp0CHLBfU/cDzlqcz9hi9CtuDJvPM0va6BxIfpVMB+ZJWhwby6sW3bXNZ2qX8jjIYUmFwdOmkuQZe2WIo8XPF69yErohEQGQpf4X3we9XPIryLAynRu4wG1/xKvYdBGE9teYkdsJt1/w0UrDyue6rRFw/MGuWy+QTbNUniGc/iKHwsN7w/WMirvZqMnQq6FoOciw4jVXSF+6S3WtvleCMfDvfl2IKW+UJndzsbEhAz+smR0hBa4l3nPwg2VyGZuWML38G5iyEofbAY3X7m7ZtICbW5huUtR1NaLIw19tqZy80ckp/JqkTlVZWtw4WHPs7lpiZFgBNJPoPWJiBI1EukBihq1x3WpFUTP71yjeF690Gi31vXe2cp/N567VXJMBGI/2oNDwfGIwbC988fVf8sm6OSFgJ4W1Vd13PEEgGUFyVJYxNoZzXb+O+W0XX5zg1b28g7BZSaTQw9l6L7MJ9wfjvA3+fHjwifqVcK/n4sjjfsTlA00Hoxzvu9F8SmTeqDcFb3pLgfyMROvgNNxORyuVniOJ/FdacbIh8AUm1qXEKMtf16ENQwj7Y+AkOwwDe50KYCQJK1rt/ZkeVDvhvkOl4u1LHArIwyZqD0YtlZo552IX3FsDSPRLrSA1nbVgMdAASwffyM+wbj3SnuMjGr8+YvDWRmrMGBel9E2qcAIs4yMUeG5Vg2n26+6edGpZbK9hr++ToIXudmyBPDWEn92C/z38B0GqKL14UtdqwVX5egGTYV5qs2O7b2WW7FMNa0WX5QObbn82gqDJY0IdFHkUd67YJJ6vGdMjobczSHxalooE+SG7llMsw4w+4bYP5rTpMp7VJBr6n9yFWvoHitZqJNDijKEAE8PRq5D3NEgbcIT+X+/k1uofPEZcVTDQNrE715Hh2p7u4ALx7TP+pKNsVxxuxRS9v+9zJeIEGUGETLNdOkdO0xzx3x20PB92C8l+eWv9mRJo3ERLDa94+Xrutu9U/Gf7RWdMOYEsZzoo8xWCF9/1/7mBAZDoq1wmvVbawrO5J9RnN3BWbUqzduYCsCPNEGmsxMoNG4+uv5ZLbOvkdv6xwyA9FlFs7QH1DrUDZgsP8zHeZ1eIBrd1FxVVqRNqBJZO6AnF3VX+Ucxf3A3atKtA4e4hrWvX4NCvKhRvzody+EvfTzjDnGaSFWVVRBs8jIHoNd4bWflUP5kA/oAaoH3V4/KxVRwV0QK3K3g3D+xyukZOEWdbOIGfIgsaPk+G0AfuN8E4vmvJSZP5Pviegcx5txVSQl/LqAQGw9aT3nJMqQHtxLgFXY3LJFsb7WGp/j74+lI6zvQrBoSPgy9TlA8Sns09aDAqb9O0xhnHorBBQs/LafuaaujjEtGaRPhvCS3eOrMVSERzsAnrquxB/It4b18/VLSbDPCC2XZ6XZgdXjMReAvDqyV8ReJgNyTlk28712Z0bY7Eq7vy166abWGdboHPC3YRFxUCxx/W24swJBb2YQUk2SUxhAHQvRAOvlt1tpsvhDsr0bUd1IUqp82FdAAAA==" alt="Значок App: доктор с чемоданчиком"><b>App</b>Doctor монтажёра</div>
+    <div class="portrait"><img src="data:image/webp;base64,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" alt="Значок Workbench: настройщик с гаечным ключом"><b>Workbench</b>пульт инженера</div>
+  </div>
+</header>
+
+<nav class="toc" aria-label="Оглавление">
+  <a href="#parts">Части</a>
+  <a href="#machines">Три машины</a>
+  <a href="#field">Машина монтажёра</a>
+  <a href="#observer">Наблюдатель</a>
+  <a href="#scenarios">Сценарии</a>
+  <a href="#wizard">«Решить проблему»</a>
+  <a href="#check">Проверка проекта</a>
+  <a href="#layers">Слои кода</a>
+  <a href="#recipe">От сбоя к рецепту</a>
+  <a href="#work">Как мы работаем</a>
+  <a href="#status">Состояние</a>
+  <a href="#rules">Правила системы</a>
+</nav>
+
+<!-- ============================================================ -->
+<h2 id="parts"><span class="n">1</span>Из чего состоит</h2>
+<p>Два продукта для двух людей и общий фундамент под ними. <b>App</b> применяет готовые рецепты: узнал известную проблему — дал совет с понятным действием, не узнал — молчит. <b>Workbench</b> — лаборатория, где рецепты находят. Между ними — <b>наблюдатель</b>: долгоживущий процесс рядом с ProShow, который пишет факты и отдаёт их всем по одному API.</p>
+
+<div class="cards">
+  <div class="card"><span class="tag field">монтажёр · Windows</span><h4>PsDoctor.App</h4><p>Окно и трей на Avalonia. Мастер «Решить проблему», быстрое восстановление служебных файлов, запуск ProShow под наблюдением, совет по эпизоду. Слова для человека живут только здесь.</p></div>
+  <div class="card"><span class="tag field">машина с ProShow · Windows</span><h4>PsDoctor.Observer</h4><p>Наблюдатель на Kestrel, его сторож и повышенный ETW-помощник. Сеансы, окна и процессы ProShow, журнал JSONL, детекторы, дневные сводки. Вердиктов не выносит.</p></div>
+  <div class="card"><span class="tag host">инженер · любая ОС</span><h4>PsDoctor.Workbench</h4><p>Пульт на Avalonia: сценарии опытов, лента фактов, кнопки диалогов, пакеты <code>exchange/checks/&lt;id&gt;</code> для разбора агентом. Безразличен, к какой машине подключён.</p></div>
+  <div class="card"><span class="tag host">инженер и агент</span><h4>PsDoctor.Cli</h4><p>Три команды под одним именем: машинный отчёт по <code>.psh</code>, <code>observe</code> — разговор с наблюдателем, <code>environment diff</code> — разница слепков окружения.</p></div>
+  <div class="card"><span class="tag lib">библиотеки</span><h4>Core · Infrastructure · Observer.Client</h4><p>Ядро без I/O и без часов: модель <code>.psh</code>, правила, факты, сценарии, детекторы, сводки. Инфраструктура: файлы, медиа, Win32, ffprobe. Клиент: типизированный доступ к API.</p></div>
+  <div class="card"><span class="tag stand">не продукт</span><h4>install/ · lab/</h4><p>Установщик на pwsh 7.6+ ставит одинаково машину монтажёра и стенд. <code>lab/</code> — оснастка стенда: доставка, циклы опытов, <code>run-check.py</code>; в поставку не едет.</p></div>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="machines"><span class="n">2</span>Три машины</h2>
+<p>Мозг — на хосте разработки. Стенд — расходная виртуальная машина с ProShow, где опыт можно повторить и откатить снимком. Машина монтажёра — поле: там сбои настоящие. На стенде и у монтажёра стоит <b>один и тот же</b> Doctor из одного установщика; отличаются только настройки.</p>
+
+<figure class="fig">
+<svg viewBox="0 0 1000 560" role="img" aria-label="Схема трёх машин: хост разработки, стенд и машина монтажёра, и связи между ними">
+  <!-- хост -->
+  <rect class="zone-host" x="16" y="16" width="318" height="528" rx="16"/>
+  <text class="hz c-host" x="34" y="46">Хост разработки</text>
+  <text class="s" x="34" y="66">Windows 11 · владелец и агент</text>
+
+  <rect class="b-host" x="34" y="84" width="282" height="62" rx="10"/>
+  <text class="h" x="48" y="108">Агент (Claude Code)</text>
+  <text class="s" x="48" y="128">пишет код и тесты, разбирает журналы</text>
+
+  <rect class="b-host" x="34" y="156" width="282" height="62" rx="10"/>
+  <text class="h" x="48" y="180">Rider: сборка и тесты</text>
+  <text class="s" x="48" y="200">запускает владелец</text>
+
+  <rect class="b-host" x="34" y="228" width="282" height="62" rx="10"/>
+  <text class="h" x="48" y="252">lab/*.sh · run-check.py</text>
+  <text class="s" x="48" y="272">доставка на стенд, циклы опытов</text>
+
+  <rect class="b-host" x="34" y="300" width="282" height="62" rx="10"/>
+  <text class="h" x="48" y="324">Workbench · psdoctor observe</text>
+  <text class="s" x="48" y="344">клиенты API наблюдателя по сети</text>
+
+  <rect class="b-host" x="34" y="372" width="282" height="62" rx="10"/>
+  <text class="h" x="48" y="396">exchange/checks/&lt;id&gt;</text>
+  <text class="s" x="48" y="416">пакеты проверок и опытов</text>
+
+  <rect class="box2" x="34" y="444" width="282" height="84" rx="10"/>
+  <text class="h" x="48" y="468">Git · Memorex · бестиарий</text>
+  <text class="s" x="48" y="488">открытый репозиторий; закрытая память;</text>
+  <text class="s" x="48" y="506">проекты, на которых ProShow глючит</text>
+
+  <!-- стенд -->
+  <rect class="zone-stand" x="610" y="16" width="374" height="246" rx="16"/>
+  <text class="hz c-stand" x="628" y="46">Стенд</text>
+  <text class="s" x="628" y="66">VirtualBox · Windows 10 · снимок «Стенд 29.09»</text>
+  <rect class="b-stand" x="628" y="82" width="338" height="52" rx="10"/>
+  <text class="h" x="642" y="104">ProShow Producer 9.0.3797</text>
+  <text class="s" x="642" y="123">32 бита, флаг больших адресов: до 4 ГБ</text>
+  <rect class="b-stand" x="628" y="142" width="338" height="66" rx="10"/>
+  <text class="h" x="642" y="164">Doctor из того же установщика</text>
+  <text class="s" x="642" y="183">сторож → наблюдатель, ETW-помощник, App</text>
+  <text class="s" x="642" y="200">пускает только хост; журналы хранит годами</text>
+  <text class="s" x="628" y="232">host-only сеть · SSH по ключу · MCP «руки»</text>
+  <text class="s" x="628" y="250">ffmpeg, ImageMagick, Sysinternals</text>
+
+  <!-- монтажёр -->
+  <rect class="zone-field" x="610" y="298" width="374" height="246" rx="16"/>
+  <text class="hz c-field" x="628" y="328">Машина монтажёра</text>
+  <text class="s" x="628" y="348">Windows · ProShow · After Effects · Kaspersky</text>
+  <rect class="b-field" x="628" y="364" width="338" height="52" rx="10"/>
+  <text class="h" x="642" y="386">App в трее</text>
+  <text class="s" x="642" y="405">«Решить проблему», советы, предупреждения</text>
+  <rect class="b-field" x="628" y="424" width="338" height="66" rx="10"/>
+  <text class="h" x="642" y="446">Сторож → наблюдатель · ETW</text>
+  <text class="s" x="642" y="465">дежурство: пишет каждый запуск ProShow</text>
+  <text class="s" x="642" y="482">журналы до 8 ГБ, сводка каждого дня</text>
+  <text class="s" x="628" y="514">исключение в Kaspersky обязательно:</text>
+  <text class="s" x="628" y="532">без него наблюдатель удаляется как «троянец»</text>
+
+  <!-- связи хост → стенд -->
+  <path class="ln-watch" d="M316,259 H440 V180 H606"/>
+  <text class="xs" x="450" y="172">SSH: lab/observer.sh</text>
+  <text class="xs" x="478" y="196">ставит установщиком</text>
+  <path class="ln-watch" d="M316,318 H470 V110 H606"/>
+  <text class="xs" x="478" y="102">HTTP :8100 + ключ</text>
+  <text class="xs" x="478" y="126">Workbench, observe</text>
+
+  <!-- связи хост → монтажёр -->
+  <path class="ln-ok" d="M316,344 H490 V440 H606"/>
+  <text class="xs" x="498" y="428">HTTP :8100 из сети</text>
+  <text class="xs" x="498" y="456">опыты, сводки</text>
+  <path class="ln-ok dash" d="M316,403 H440 V520 H606"/>
+  <text class="xs" x="448" y="510">установщик на флэшке</text>
+  <text class="xs" x="448" y="536">ставит инженер</text>
+
+  <!-- стенд ↔ монтажёр -->
+  <path class="ln2 dash" d="M797,264 L797,296"/>
+  <text class="xs" x="788" y="285" text-anchor="end">слепки окружения сравниваются</text>
+</svg>
+<figcaption>Агент к стенду ходит по SSH сам только тогда, когда владелец у стенда вместе с ним; иначе стенд запускает владелец через <code>run-check.py</code>. На машину монтажёра агент не ходит вовсе: улики доезжают по сети через Workbench или на накопителе.</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="field"><span class="n">3</span>Машина монтажёра изнутри</h2>
+<p>Требование владельца — «абсолютно надёжен, насколько это можно представить» — конфликтует с тем, что трассировка и подключение к чужим процессам как раз падают. Поэтому рискованное живёт не в процессе окна, а процессы разведены по правам и сроку жизни. <b>Службы нет:</b> служба живёт в нулевом сеансе и не видит окон, а окна и диалоги — половина фактов.</p>
+
+<figure class="fig">
+<svg viewBox="0 0 1000 640" role="img" aria-label="Процессы Doctor на машине монтажёра и их связи с ProShow, диском и журналами Windows">
+  <!-- планировщик -->
+  <rect class="box2" x="16" y="16" width="290" height="118" rx="12"/>
+  <text class="h" x="32" y="42">Планировщик задач \PsDoctor\</text>
+  <text class="mono" x="32" y="70">watchdog</text>
+  <text class="s" x="104" y="70">обычные права</text>
+  <text class="mono" x="32" y="96">etw</text>
+  <text class="s" x="104" y="96">наивысшие права</text>
+  <text class="xs" x="32" y="122">при входе + раз в минуту поднимает упавшее</text>
+
+  <!-- инженер -->
+  <rect class="b-host" x="352" y="16" width="268" height="62" rx="12"/>
+  <text class="h c-host" x="368" y="40">Workbench инженера</text>
+  <text class="s" x="368" y="60">из локальной сети, тот же API</text>
+
+  <!-- ETW -->
+  <rect class="b-warn" x="666" y="16" width="318" height="96" rx="12"/>
+  <text class="h" x="682" y="42">ETW-помощник</text>
+  <text class="s" x="682" y="62">трасса ядра: запуски, файлы по минутам,</text>
+  <text class="s" x="682" y="80">загрузка модулей; сырьё ETW</text>
+  <text class="xs" x="682" y="100">единственный процесс с правами администратора</text>
+
+  <!-- сторож -->
+  <rect class="box" x="16" y="186" width="210" height="76" rx="12"/>
+  <text class="h" x="32" y="212">Сторож</text>
+  <text class="s" x="32" y="232">Observer.exe --watchdog</text>
+  <text class="s" x="32" y="250">находит ProShow, пишет журнал</text>
+
+  <!-- наблюдатель -->
+  <rect class="b-accent" x="298" y="160" width="330" height="190" rx="14"/>
+  <text class="hz" x="316" y="188">Наблюдатель</text>
+  <text class="s" x="316" y="210">PsDoctor.Observer · сеанс пользователя</text>
+  <text x="316" y="238">• HTTP на Kestrel, ключ Bearer</text>
+  <text x="316" y="260">• сеансы, сценарии, дежурство</text>
+  <text x="316" y="282">• детекторы ядра → эпизоды</text>
+  <text x="316" y="304">• журнал Windows, слепок окружения</text>
+  <text x="316" y="326">• дневные сводки, срок хранения</text>
+
+  <!-- ProShow -->
+  <rect class="b-danger" x="684" y="168" width="300" height="186" rx="14"/>
+  <text class="hz" x="702" y="196">Куст ProShow</text>
+  <text class="s" x="702" y="216">под заданием Windows (Job)</text>
+  <text class="mono" x="702" y="246">proshow.exe</text>
+  <text class="s" x="800" y="246">окно, проект, кэши</text>
+  <text class="mono" x="702" y="270">fvideo.exe ×N</text>
+  <text class="s" x="812" y="270">декод видео и звука</text>
+  <text class="mono" x="702" y="294">device-enc.exe</text>
+  <text class="s" x="822" y="294">кодирование</text>
+  <text class="mono" x="702" y="318">qtime.exe</text>
+  <text class="s" x="784" y="318">QuickTime, иногда</text>
+  <text class="xs" x="702" y="342">выход наблюдателя ProShow не уносит</text>
+
+  <!-- App -->
+  <rect class="b-ok" x="16" y="330" width="226" height="118" rx="14"/>
+  <text class="hz" x="32" y="358">App</text>
+  <text class="s" x="32" y="378">трей, --tray при входе</text>
+  <text class="s" x="32" y="396">обычные права: иначе не</text>
+  <text class="s" x="32" y="413">работает перетаскивание .psh</text>
+  <text class="s" x="32" y="434">один на пользователя</text>
+
+  <!-- служебные файлы -->
+  <rect class="box2" x="16" y="500" width="300" height="124" rx="12"/>
+  <text class="h" x="32" y="524">Служебные файлы ProShow</text>
+  <text class="s" x="32" y="546">proshow.phd и его VirtualStore,</text>
+  <text class="s" x="32" y="564">&lt;проект&gt;.pxc — переименовать рядом</text>
+  <text class="s" x="32" y="582">proshow.cfg — одна галка, копия в backup</text>
+  <text class="xs" x="32" y="606">только при закрытом ProShow; медиа и .psh — никогда</text>
+
+  <!-- диск -->
+  <rect class="box" x="352" y="440" width="330" height="184" rx="12"/>
+  <text class="h" x="368" y="466">%LOCALAPPDATA%\PsDoctor</text>
+  <text class="mono" x="368" y="492">observer\sessions\*.jsonl</text>
+  <text class="s" x="368" y="510">журналы сеансов и сырьё ETW</text>
+  <text class="mono" x="368" y="534">environment\  summaries\</text>
+  <text class="mono" x="368" y="556">windows-events.jsonl  incidents</text>
+  <text class="mono" x="368" y="578">observer.key  dumps\  backup\</text>
+  <text class="mono" x="368" y="600">repair-history.jsonl</text>
+
+  <!-- Windows -->
+  <rect class="box2" x="726" y="440" width="258" height="184" rx="12"/>
+  <text class="h" x="742" y="466">Сама Windows</text>
+  <text class="s" x="742" y="490">Application: падения 1000,</text>
+  <text class="s" x="742" y="508">зависания 1002, отчёты 1001</text>
+  <text class="s" x="742" y="532">System: WHEA, Kernel-Power 41,</text>
+  <text class="s" x="742" y="550">6008, синий экран, загрузки</text>
+  <text class="s" x="742" y="574">WER LocalDumps: минидампы</text>
+  <text class="s" x="742" y="592">proshow.exe и fvideo.exe</text>
+
+  <!-- связи -->
+  <path class="ln" d="M120,134 L120,184"/>
+  <path class="ln" d="M226,224 L296,224"/>
+  <text class="xs" x="232" y="214">дочерний</text>
+  <text class="xs" x="232" y="244">/health</text>
+  <path class="ln" d="M306,96 C 480,100 520,96 664,70"/>
+  <path class="ln-acc" d="M486,78 L486,158"/>
+  <text class="xs" x="494" y="128">HTTP :8100</text>
+  <path class="ln2" d="M720,112 L620,172"/>
+  <text class="xs" x="668" y="124" text-anchor="end">канал: файлы,</text>
+  <text class="xs" x="668" y="138" text-anchor="end">сердцебиение</text>
+  <path class="ln-warn" d="M880,112 L880,166"/>
+  <text class="xs" x="888" y="146">трасса</text>
+  <path class="ln" d="M628,250 L682,250"/>
+  <text class="xs" x="634" y="242">Job,</text>
+  <text class="xs" x="634" y="270">окна</text>
+  <path class="ln-ok" d="M242,372 C 270,372 270,330 296,320"/>
+  <text class="xs" x="248" y="400">loopback:</text>
+  <text class="xs" x="248" y="414">launch, attach,</text>
+  <text class="xs" x="248" y="428">stop, incident</text>
+  <path class="ln-ok" d="M130,448 L130,498"/>
+  <path class="ln" d="M470,350 L470,438"/>
+  <text class="xs" x="478" y="398">пишет только себе</text>
+  <path class="ln" d="M726,500 C 680,480 660,380 630,330"/>
+  <text class="xs" x="660" y="414">опрос раз</text>
+  <text class="xs" x="660" y="428">в минуту</text>
+</svg>
+<figcaption>Писатель в каталоге проекта один — App, и пишет он туда только переименованный <code>.pxc</code>. Наблюдатель и ETW-помощник пишут только в свой каталог в профиле. App открывает ProShow без повышения прав и с обычным приоритетом.</figcaption>
+</figure>
+
+<div class="tbl"><table>
+<tr><th>Процесс</th><th>Права</th><th>Живёт</th><th>Задача</th></tr>
+<tr><td><b>App</b></td><td>пользователь</td><td>сессия пользователя</td><td>окно, трей, мастер, совет по эпизоду, разговор с человеком</td></tr>
+<tr><td><b>Сторож</b></td><td>пользователь</td><td>с входа</td><td>находит ProShow, запускает наблюдатель дочерним, перезапускает, если тот вышел или не отвечает</td></tr>
+<tr><td><b>Наблюдатель</b></td><td>пользователь</td><td>с входа</td><td>сеансы, окна и процессы ProShow, журнал, детекторы, сводки, API</td></tr>
+<tr><td><b>ETW-помощник</b></td><td>администратор, выдано при установке</td><td>с входа</td><td>трассировка; с наблюдателем связан файлами в каталоге сеансов</td></tr>
+</table></div>
+
+<!-- ============================================================ -->
+<h2 id="observer"><span class="n">4</span>Наблюдатель: факты на входе, факты на выходе</h2>
+<p>Единица всего — <b>факт</b>: одна строка JSON с номером по порядку, временем от старта сеанса, процессом, видом (<code>kind</code>) и данными. Слов в факте нет. Новый вид наблюдения — новая строка <code>kind</code>, а не новая версия протокола. Журнал пишется на диск; поток SSE — только окно в него, поэтому клиент, отвалившийся посреди часового рендера, продолжает с номера последнего факта и ничего не теряет.</p>
+
+<figure class="fig">
+<svg viewBox="0 0 1000 500" role="img" aria-label="Источники фактов, журнал сеанса с детекторами и маршруты API наблюдателя">
+  <text class="s" x="20" y="22">ИСТОЧНИКИ</text>
+  <text class="s" x="372" y="22">ЯДРО СЕАНСА</text>
+  <text class="s" x="730" y="22">НАРУЖУ</text>
+
+  <rect class="box" x="16" y="34" width="274" height="54" rx="10"/>
+  <text class="h" x="30" y="56">Задание Windows</text>
+  <text class="xs" x="30" y="76">process-started/-exited, job-accounting</text>
+  <rect class="box" x="16" y="96" width="274" height="54" rx="10"/>
+  <text class="h" x="30" y="118">Окна и диалоги, UIA</text>
+  <text class="xs" x="30" y="138">main-window, window-*, dialog-*</text>
+  <rect class="b-warn" x="16" y="158" width="274" height="54" rx="10"/>
+  <text class="h" x="30" y="180">ETW-помощник</text>
+  <text class="xs" x="30" y="200">etw-process-started, file-io, etw-image-loaded</text>
+  <rect class="box" x="16" y="220" width="274" height="54" rx="10"/>
+  <text class="h" x="30" y="242">Журналы Windows</text>
+  <text class="xs" x="30" y="262">windows-event (куст ProShow)</text>
+  <rect class="box" x="16" y="282" width="274" height="54" rx="10"/>
+  <text class="h" x="30" y="304">Слепок окружения</text>
+  <text class="xs" x="30" y="324">environment: кодеки, версии, память, диски</text>
+  <rect class="b-ok" x="16" y="344" width="274" height="54" rx="10"/>
+  <text class="h" x="30" y="366">Люди: App и оператор</text>
+  <text class="xs" x="30" y="386">incident, operator-confirmed</text>
+  <rect class="box" x="16" y="406" width="274" height="54" rx="10"/>
+  <text class="h" x="30" y="428">Исполнитель сценария</text>
+  <text class="xs" x="30" y="448">scenario-*, render-*, operator-instruction</text>
+
+  <rect class="b-accent" x="368" y="120" width="270" height="170" rx="14"/>
+  <text class="hz" x="386" y="150">Журнал сеанса</text>
+  <text class="s" x="386" y="170">FactLog</text>
+  <text x="386" y="198">номер с 1, без пропусков</text>
+  <text x="386" y="222">JSON Lines на диск</text>
+  <text x="386" y="246">первые факты:</text>
+  <text class="mono" x="386" y="270">session-started, environment</text>
+
+  <rect class="b-watch" x="368" y="340" width="270" height="96" rx="14"/>
+  <text class="h" x="386" y="366">Детекторы ядра</text>
+  <text class="s" x="386" y="386">чистый код Core, пороги — данные</text>
+  <text class="mono" x="386" y="410">qtime-loop → episode</text>
+  <text class="xs" x="386" y="428">эпизод — повторение, а не вердикт</text>
+
+  <path class="ln" d="M290,61 C 330,61 330,170 366,170"/>
+  <path class="ln" d="M290,123 C 330,123 330,180 366,185"/>
+  <path class="ln" d="M290,185 L366,198"/>
+  <path class="ln" d="M290,247 L366,215"/>
+  <path class="ln" d="M290,309 C 330,309 330,240 366,232"/>
+  <path class="ln" d="M290,371 C 335,371 335,262 366,252"/>
+  <path class="ln" d="M290,433 C 340,433 340,276 366,270"/>
+  <path class="ln-watch" d="M470,290 L470,338"/>
+  <path class="ln-watch" d="M540,338 L540,292"/>
+
+  <rect class="box" x="726" y="34" width="258" height="54" rx="10"/>
+  <text class="mono" x="740" y="56">/sessions/{id}/stream</text>
+  <text class="xs" x="740" y="76">SSE, фильтр по kind, Last-Event-ID</text>
+  <rect class="box" x="726" y="96" width="258" height="54" rx="10"/>
+  <text class="mono" x="740" y="118">/sessions, /facts, /raw</text>
+  <text class="xs" x="740" y="138">журнал целиком, сырьё ETW по запросу</text>
+  <rect class="box" x="726" y="158" width="258" height="54" rx="10"/>
+  <text class="mono" x="740" y="180">/sessions/{id}/artifacts</text>
+  <text class="xs" x="740" y="200">MP4 после render, только по идентификатору</text>
+  <rect class="box" x="726" y="220" width="258" height="54" rx="10"/>
+  <text class="mono" x="740" y="242">/environment, /windows-events</text>
+  <text class="xs" x="740" y="262">слепок сейчас или сохранённый; события</text>
+  <rect class="box" x="726" y="282" width="258" height="54" rx="10"/>
+  <text class="mono" x="740" y="304">/incidents</text>
+  <text class="xs" x="740" y="324">метки «плохо вот сейчас»</text>
+  <rect class="b-ok" x="726" y="344" width="258" height="54" rx="10"/>
+  <text class="mono" x="740" y="366">/summaries/{день|today}</text>
+  <text class="xs" x="740" y="386">сводка дня, раз в час замер</text>
+  <rect class="box2" x="726" y="406" width="258" height="54" rx="10"/>
+  <text class="h" x="740" y="428">Срок хранения</text>
+  <text class="xs" x="740" y="448">30 дней · 8 ГБ · помеченные 180 дней</text>
+
+  <path class="ln" d="M638,170 C 690,170 690,61 724,61"/>
+  <path class="ln" d="M638,185 C 690,185 690,123 724,123"/>
+  <path class="ln" d="M638,198 L724,185"/>
+  <path class="ln" d="M638,215 L724,247"/>
+  <path class="ln" d="M638,240 C 690,240 690,309 724,309"/>
+  <path class="ln" d="M638,260 C 695,260 695,371 724,371"/>
+  <path class="ln" d="M638,276 C 700,276 700,433 724,433"/>
+</svg>
+<figcaption>Ещё две вещи наблюдатель делает сам, без клиентов: <b>дежурство</b> (раз в 2 с: ProShow запущен, а сеанса нет — подключиться пассивно с <code>origin: watch</code>) и <b>сводки дня</b> (при старте и раз в час: замер, недостающие сводки прошлых дней, чистка старше 400 дней).</figcaption>
+</figure>
+
+<div class="two">
+<div>
+<h3>Так выглядит факт</h3>
+<pre><code>{"number":25,
+ "elapsed":"00:00:03.3818236",
+ "session":"20260925-082212-464",
+ "processId":5452,
+ "kind":"file-io",
+ "data":{"file":"C:\\Users\\…\\VirtualStore\\",
+         "opens":1,"reads":0,"writes":0, …}}</code></pre>
+<p class="muted" style="font-size:.88rem">Строка из настоящего журнала стенда, сокращена. С Э6.4 <code>file-io</code> сводится по минутам: секундная запись давала у монтажёра гигабайт журнала за день.</p>
+</div>
+<div>
+<h3>Виды фактов</h3>
+<div class="legend"><span style="color:var(--host)">сеанс и сценарий</span><span style="color:var(--watch)">программа и окна</span><span style="color:var(--warn)">ETW</span><span style="color:var(--ok)">люди и эпизоды</span><span style="color:var(--danger)">машина</span></div>
+<div class="chips">
+  <span class="chip g1">session-started</span><span class="chip g1">session-finished</span><span class="chip g1">scenario-started</span><span class="chip g1">scenario-finished</span><span class="chip g1">render-requested</span><span class="chip g1">render-artifacts</span><span class="chip g1">observer-shutdown</span>
+  <span class="chip g2">program-launched</span><span class="chip g2">program-attached</span><span class="chip g2">program-exited</span><span class="chip g2">process-started</span><span class="chip g2">process-sample</span><span class="chip g2">job-accounting</span><span class="chip g2">main-window</span><span class="chip g2">window-opened</span><span class="chip g2">dialog-opened</span><span class="chip g2">dialog-pressed</span><span class="chip g2">service-files</span>
+  <span class="chip g4">etw-state</span><span class="chip g4">etw-process-started</span><span class="chip g4">file-io</span><span class="chip g4">etw-image-loaded</span>
+  <span class="chip g3">incident</span><span class="chip g3">operator-instruction</span><span class="chip g3">operator-confirmed</span><span class="chip g3">episode</span>
+  <span class="chip g5">environment</span><span class="chip g5">windows-event</span>
+</div>
+</div>
+</div>
+
+<h3>Протокол и защита</h3>
+<p>HTTP на Kestrel: команды — JSON, поток — Server-Sent Events. Ключ Bearer обязателен всегда, сверяется постоянным временем. Запрос с петли проходит всегда; из сети — только из списка <code>allowNetworks</code>, иначе 403 ещё до проверки ключа: TLS нет, и ключ едет открытым текстом. У монтажёра пускается <code>192.168.0.0/24</code>, на стенде — только адрес хоста. Отказы — устойчивые имена, а не фразы: <code>program-running</code>, <code>bad-scenario</code>, <code>no-session</code>, <code>passive-session</code>… Маршруты и имена отказов лежат в ядре (<code>ObserverApi.cs</code>) и общие у сервера и клиента.</p>
+
+<div class="note warn"><b>Всё однократно, и это выбор.</b> Один живой сеанс, один сценарий, одна программа. <code>launch</code> отказывает, если ProShow уже запущен — хоть наблюдателем, хоть мимо него: второй экземпляр путает кэши. «Прогнать десять проектов разом» — это десять стендов, а не десять сеансов.</div>
+
+<!-- ============================================================ -->
+<h2 id="scenarios"><span class="n">5</span>Сценарии и кто что может</h2>
+<p>Сценарий — текст, строка на шаг, без переменных, ветвлений и циклов. Действия знают только ProShow: универсальных щелчков по координатам нет и не будет. Сценарий останавливается на первом сорвавшемся шаге и на неожиданном диалоге — наугад не нажимается ничего. С Э4.5 опыт может вести и человек: <code>say</code> показывает инструкцию, <code>wait confirm</code> ждёт кнопки «Сделано».</p>
+
+<div class="two">
+<div>
+<pre><code><span class="muted"># Опыт над ProShow, запущенным вручную.</span>
+<span class="muted"># Пассивный сеанс принимает только say и wait.</span>
+wait title "FP.psh" 60
+say "Дважды щёлкните по третьему слайду"
+wait confirm
+wait 120
+say "Закрывайте ProShow"
+wait exit 600</code></pre>
+<p class="muted" style="font-size:.88rem">Опыт <code>e42-slide-001-attach</code> из <code>Workbench/Experiments</code>.</p>
+</div>
+<div class="tbl" style="margin-top:0"><table>
+<tr><th>Клиент</th><th>Что посылает</th></tr>
+<tr><td><b>App</b></td><td><code>launch</code> (с проектом или без), <code>attach</code>, <code>stop</code>, метку <code>incident</code>. Никогда — <code>press</code>, <code>render</code>, <code>close</code>.</td></tr>
+<tr><td><b>Workbench</b></td><td>любой сценарий; кнопка диалога — это сценарий <code>press "Ok"</code> из одной строки. Своей логики наблюдения нет.</td></tr>
+<tr><td><b>observe</b> (агент)</td><td>то же, что Workbench: <code>run</code>, <code>attach</code>, <code>facts</code>, <code>confirm</code>, <code>summary</code>…</td></tr>
+<tr><td><b>Пассивный сеанс</b></td><td>только <code>say</code> и <code>wait</code>; сценарий с действием отвергается целиком, до первого шага.</td></tr>
+</table></div>
+</div>
+
+<!-- ============================================================ -->
+<h2 id="wizard"><span class="n">6</span>Мастер «Решить проблему»</h2>
+<p>Единственная сложная кнопка монтажёра. Мастер не спрашивает ни симптом, ни проект. Первым действием, до любого окна, он ставит метку у наблюдателя — чтобы инженер потом нашёл в журнале момент «плохо вот сейчас», — и смотрит на ProShow только чтением.</p>
+
+<figure class="fig">
+<svg viewBox="0 0 1000 600" role="img" aria-label="Ход мастера Решить проблему: метка, осмотр ProShow и три ветви">
+  <rect class="pill" x="350" y="14" width="300" height="44" rx="22"/>
+  <text class="pill-t" x="500" y="42" text-anchor="middle">Монтажёр: «Решить проблему»</text>
+  <path class="ln" d="M500,58 L500,84"/>
+  <rect class="b-accent" x="300" y="86" width="400" height="56" rx="12"/>
+  <text class="h" x="500" y="110" text-anchor="middle">Метка инцидента · POST /incidents</text>
+  <text class="s" x="500" y="130" text-anchor="middle">не дольше 5 с; наблюдателя нет — строка в истории мастера</text>
+  <path class="ln" d="M500,142 L500,168"/>
+  <rect class="b-accent" x="300" y="170" width="400" height="56" rx="12"/>
+  <text class="h" x="500" y="194" text-anchor="middle">ProShowProbe — только чтение</text>
+  <text class="s" x="500" y="214" text-anchor="middle">куст процессов, главное окно, «не отвечает», ЦП, ввод-вывод</text>
+
+  <path class="ln" d="M380,226 C 380,250 170,250 170,280"/>
+  <path class="ln" d="M500,226 L500,280"/>
+  <path class="ln" d="M620,226 C 620,250 830,250 830,280"/>
+
+  <!-- ветвь 1 -->
+  <text class="h c-danger" x="170" y="300" text-anchor="middle">не отвечает / без окна</text>
+  <rect class="b-danger" x="30" y="312" width="280" height="76" rx="12"/>
+  <text class="h" x="46" y="336">Окно ожидания</text>
+  <text class="s" x="46" y="356">первые 60 с — «не закрывайте ProShow»,</text>
+  <text class="s" x="46" y="374">дальше — «занят, подождите»</text>
+  <path class="ln" d="M170,388 L170,412"/>
+  <rect class="b-warn" x="30" y="414" width="280" height="118" rx="12"/>
+  <text class="h" x="46" y="438">«Завершить ProShow»</text>
+  <text class="s" x="46" y="458">только с подтверждением и только если:</text>
+  <text class="s" x="46" y="476">без окна дольше минуты, или окно</text>
+  <text class="s" x="46" y="494">не отвечает 3 мин при ~0 ЦП и I/O;</text>
+  <text class="h c-danger" x="46" y="518" style="font-size:13px">при рендере — никогда</text>
+
+  <!-- ветвь 2 -->
+  <text class="h c-accent" x="500" y="300" text-anchor="middle">работает</text>
+  <rect class="b-accent" x="360" y="312" width="280" height="76" rx="12"/>
+  <text class="h" x="376" y="336">Подключиться пассивно</text>
+  <text class="s" x="376" y="356">если запись уже идёт (дежурство),</text>
+  <text class="s" x="376" y="374">чужой сеанс не забирается</text>
+  <path class="ln" d="M500,388 L500,412"/>
+  <rect class="box" x="360" y="414" width="280" height="76" rx="12"/>
+  <text class="h" x="376" y="438">Сеанс origin: wizard</text>
+  <text class="s" x="376" y="458">помечен и хранится дольше;</text>
+  <text class="s" x="376" y="476">видно, если запись ETW неполная</text>
+
+  <!-- ветвь 3 -->
+  <text class="h c-ok" x="830" y="300" text-anchor="middle">закрыт</text>
+  <rect class="b-ok" x="690" y="312" width="280" height="96" rx="12"/>
+  <text class="h" x="706" y="336">Быстрое восстановление</text>
+  <text class="s" x="706" y="356">переименовать рядом proshow.phd,</text>
+  <text class="s" x="706" y="374">его VirtualStore и .pxc проекта;</text>
+  <text class="s" x="706" y="392">вернуть можно руками</text>
+  <path class="ln" d="M830,408 L830,432"/>
+  <rect class="b-ok" x="690" y="434" width="280" height="76" rx="12"/>
+  <text class="h" x="706" y="458">Запустить под наблюдением</text>
+  <text class="s" x="706" y="478">ProShow без проекта или с проектом:</text>
+  <text class="s" x="706" y="496">сценарий из одного launch</text>
+
+  <path class="ln" d="M500,490 L500,550"/>
+  <path class="ln" d="M830,510 C 830,540 700,556 652,560"/>
+  <rect class="box2" x="300" y="552" width="400" height="40" rx="20"/>
+  <text class="h" x="500" y="577" text-anchor="middle">«Закончить наблюдение» → Stop, ProShow остаётся</text>
+</svg>
+<figcaption>Пороги — <code>ProShowHangWatch</code>: назначены владельцем, не измерены. Завершается только найденный процесс, сверенный по номеру и времени создания, и перед этим ставится метка с пояснением. Попытки восстановления пишутся в <code>repair-history.jsonl</code>; «помогло ли?» спрашивается не позже двух суток.</figcaption>
+</figure>
+
+<p>Второе, что App умеет сам, — <b>совет по эпизоду</b>. Раз в 5 с он читает из живого сеанса только факты <code>episode</code>. Эпизод <code>qtime-loop</code> при неотмеченной галке «Avoid using DirectShow» в действующем <code>proshow.cfg</code> даёт жёлтую полосу «ProShow не может показать видео» и кнопку «Исправить»: при закрытом ProShow App копирует <code>proshow.cfg</code> в <code>backup\</code> и меняет в нём один байт.</p>
+
+<!-- ============================================================ -->
+<h2 id="check"><span class="n">7</span>Холодная проверка проекта</h2>
+<p>Самая старая часть системы, без Windows и без ProShow: файл шоу читается как текст, медиа — по заголовкам, правила считаются по готовому инвентарю. Работает в CLI (машинный отчёт, прогон по хранилищу) и в App.</p>
+
+<figure class="fig">
+<svg viewBox="0 0 1000 230" role="img" aria-label="Конвейер проверки файла шоу от кодировки до отчёта">
+  <rect class="box2" x="10" y="40" width="140" height="96" rx="12"/>
+  <text class="h" x="24" y="66">файл .psh</text>
+  <text class="s" x="24" y="88">текст, ключи</text>
+  <text class="s" x="24" y="106">кириллица —</text>
+  <text class="s" x="24" y="124">в CP1251</text>
+  <path class="ln" d="M150,88 L172,88"/>
+  <rect class="b-warn" x="174" y="40" width="150" height="96" rx="12"/>
+  <text class="h" x="188" y="66">ShowFile-</text>
+  <text class="h" x="188" y="84">Encoding</text>
+  <text class="s" x="188" y="106">единственная</text>
+  <text class="s" x="188" y="124">дверь к файлу</text>
+  <path class="ln" d="M324,88 L346,88"/>
+  <rect class="b-accent" x="348" y="40" width="150" height="96" rx="12"/>
+  <text class="h" x="362" y="66">Парсер → Show</text>
+  <text class="s" x="362" y="88">не бросает:</text>
+  <text class="s" x="362" y="106">продукт — ради</text>
+  <text class="s" x="362" y="124">сломанных</text>
+  <path class="ln" d="M498,88 L520,88"/>
+  <rect class="b-accent" x="522" y="40" width="150" height="96" rx="12"/>
+  <text class="h" x="536" y="66">Инвентарь</text>
+  <text class="s" x="536" y="88">PNG, JPEG, PSD —</text>
+  <text class="s" x="536" y="106">свои читалки;</text>
+  <text class="s" x="536" y="124">видео — ffprobe</text>
+  <path class="ln" d="M672,88 L694,88"/>
+  <rect class="b-accent" x="696" y="40" width="140" height="96" rx="12"/>
+  <text class="h" x="710" y="66">Правила</text>
+  <text class="s" x="710" y="88">7 правил,</text>
+  <text class="s" x="710" y="106">порогов нет —</text>
+  <text class="s" x="710" y="124">считаются всегда</text>
+  <path class="ln" d="M836,70 L860,58"/>
+  <path class="ln" d="M836,106 L860,120"/>
+  <rect class="b-host" x="862" y="20" width="128" height="62" rx="12"/>
+  <text class="h" x="874" y="44">CLI</text>
+  <text class="s" x="874" y="64">JSON Lines</text>
+  <rect class="b-field" x="862" y="96" width="128" height="62" rx="12"/>
+  <text class="h" x="874" y="120">App</text>
+  <text class="s" x="874" y="140">слова</text>
+  <text class="xs" x="10" y="184">Ядро получает TextReader и готовый каталог медиа: файлы открывает Infrastructure. Поэтому разбор и правила тестируются без Windows и без файлов.</text>
+  <text class="xs" x="10" y="204">Боевые проекты в тестах ищутся во дворе и в закрытой памяти и молча пропускаются, когда материала нет: репозиторий открытый.</text>
+</svg>
+</figure>
+
+<div class="chips">
+  <span class="chip">oversized-stills</span><span class="chip">zoom-exceeds-pixels</span><span class="chip">oversized-video</span><span class="chip">cp1251-paths</span><span class="chip">foreign-root</span><span class="chip">mixed-framerate</span><span class="chip">audio-longer-than-show</span>
+</div>
+<div class="note"><b>«Встречается» и «ломает» — разное знание.</b> Все правила взяты из настоящих проектов, но вред ни одного не показан опытом. С 05.10.2026 находки статического анализа монтажёру не показываются; это сведения о проекте для инженера, а рецепт получает только признак, вред которого показал стенд.</div>
+
+<!-- ============================================================ -->
+<h2 id="layers"><span class="n">8</span>Слои кода</h2>
+<p>Семь проектов кода и пять тестовых, .NET 10, C#, Avalonia. Главный шов — <b>ядро не открывает файлов, не спрашивает ОС и не знает времени</b>: часы приходят тиком от сеанса, медиа — готовым каталогом. По этому шву тесты обходятся без Windows, а CLI и Workbench переносимы.</p>
+
+<figure class="fig">
+<svg viewBox="0 0 1000 400" role="img" aria-label="Граф зависимостей проектов решения">
+  <rect class="b-host" x="20" y="20" width="190" height="64" rx="12"/>
+  <text class="h" x="36" y="46">Workbench</text>
+  <text class="s" x="36" y="66">Avalonia · любая ОС</text>
+  <rect class="b-field" x="250" y="20" width="190" height="64" rx="12"/>
+  <text class="h" x="266" y="46">App</text>
+  <text class="s" x="266" y="66">Avalonia · Windows</text>
+  <rect class="b-host" x="520" y="20" width="190" height="64" rx="12"/>
+  <text class="h" x="536" y="46">Cli</text>
+  <text class="s" x="536" y="66">отчёт, observe, diff</text>
+  <rect class="b-field" x="790" y="20" width="190" height="64" rx="12"/>
+  <text class="h" x="806" y="46">Observer</text>
+  <text class="s" x="806" y="66">Kestrel · Windows</text>
+
+  <rect class="box" x="110" y="146" width="250" height="64" rx="12"/>
+  <text class="h" x="126" y="172">Observer.Client</text>
+  <text class="s" x="126" y="192">HTTP, SSE · любая ОС</text>
+  <rect class="b-field" x="590" y="146" width="250" height="64" rx="12"/>
+  <text class="h" x="606" y="172">Infrastructure</text>
+  <text class="s" x="606" y="192">файлы, медиа, Win32, ffprobe</text>
+
+  <rect class="b-accent" x="330" y="270" width="340" height="70" rx="12"/>
+  <text class="h" x="346" y="296">Core</text>
+  <text class="s" x="346" y="318">ни одного пакета · без I/O · без часов</text>
+
+  <path class="ln" d="M115,84 L200,144"/>
+  <path class="ln" d="M320,84 L280,144"/>
+  <path class="ln" d="M380,84 L640,144"/>
+  <path class="ln" d="M580,84 L340,144"/>
+  <path class="ln" d="M640,84 L690,144"/>
+  <path class="ln" d="M870,84 L780,144"/>
+  <path class="ln" d="M240,210 L420,268"/>
+  <path class="ln" d="M710,210 L590,268"/>
+  <path class="ln-acc dash" d="M150,210 L150,356 Q150,368 162,368 L948,368 Q960,368 960,356 L960,88"/>
+  <text class="xs c-accent" x="700" y="390">Client ⇢ Observer: по сети, не ссылкой</text>
+</svg>
+<figcaption>Зелёная рамка — нужен Windows. Прямые ссылки App, Cli и Observer на Core есть, но не нарисованы. Один названный долг: заголовки окон ProShow в <code>Core/Observation/ProgramFacts.cs</code> — знание о чужой программе в ядре; следующее такое правило выносит имена окон в данные.</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="recipe"><span class="n">9</span>От сбоя у монтажёра до рецепта</h2>
+<p>Рамка, согласованная 04–05.10.2026: Doctor — <b>сборщик улик</b>, разбирает <b>ИИ при инженере</b>, рецепт появляется <b>только по повтору</b>. Мерило пользы — время от сбоя у монтажёра до того, как владелец знает причину, а не число детекторов.</p>
+
+<figure class="fig">
+<svg viewBox="0 0 1000 380" role="img" aria-label="Цикл от сбоя в поле через разбор и опыт на стенде к рецепту в App">
+  <rect class="b-field" x="20" y="30" width="290" height="110" rx="14"/>
+  <text class="s c-field" x="36" y="54">1 · ПОЛЕ</text>
+  <text class="h" x="36" y="78">Doctor молча собирает</text>
+  <text class="s" x="36" y="100">журнал сеанса, слепок, события Windows,</text>
+  <text class="s" x="36" y="118">метку жалобы, сводку дня</text>
+
+  <rect class="b-host" x="355" y="30" width="290" height="110" rx="14"/>
+  <text class="s c-host" x="371" y="54">2 · ДОСТАВКА</text>
+  <text class="h" x="371" y="78">Улики доходят до хоста</text>
+  <text class="s" x="371" y="100">по сети — Workbench, observe summary;</text>
+  <text class="s" x="371" y="118">или на накопителе</text>
+
+  <rect class="b-host" x="690" y="30" width="290" height="110" rx="14"/>
+  <text class="s c-host" x="706" y="54">3 · РАЗБОР</text>
+  <text class="h" x="706" y="78">Агент при инженере</text>
+  <text class="s" x="706" y="100">журналы, .psh, ffprobe, реверсинг,</text>
+  <text class="s" x="706" y="118">память Memorex → гипотеза</text>
+
+  <rect class="b-stand" x="690" y="240" width="290" height="110" rx="14"/>
+  <text class="s c-stand" x="706" y="264">4 · ОПЫТ</text>
+  <text class="h" x="706" y="288">Стенд: вред показан?</text>
+  <text class="s" x="706" y="310">сценарий Workbench или цикл lab/,</text>
+  <text class="s" x="706" y="328">пакет exchange/checks/&lt;id&gt;</text>
+
+  <rect class="b-accent" x="355" y="240" width="290" height="110" rx="14"/>
+  <text class="s c-accent" x="371" y="264">5 · ЗАКРЕПЛЕНИЕ</text>
+  <text class="h" x="371" y="288">Детектор или правило</text>
+  <text class="s" x="371" y="310">в Core, пороги — данные;</text>
+  <text class="s" x="371" y="328">тесты по записанным журналам</text>
+
+  <rect class="b-ok" x="20" y="240" width="290" height="110" rx="14"/>
+  <text class="s c-ok" x="36" y="264">6 · РЕЦЕПТ</text>
+  <text class="h" x="36" y="288">Установщик → App</text>
+  <text class="s" x="36" y="310">обновление ставит инженер;</text>
+  <text class="s" x="36" y="328">у монтажёра — фраза и кнопка</text>
+
+  <path class="ln" d="M310,85 L353,85"/>
+  <path class="ln" d="M645,85 L688,85"/>
+  <path class="ln" d="M835,140 L835,238"/>
+  <path class="ln" d="M690,295 L647,295"/>
+  <path class="ln" d="M355,295 L312,295"/>
+  <path class="ln" d="M165,240 L165,142"/>
+  <path class="ln dash" d="M760,238 L760,142"/>
+  <text class="xs" x="750" y="196" text-anchor="end">нет — следующая гипотеза</text>
+  <text class="s" x="180" y="196">повтор у монтажёра —</text>
+  <text class="s" x="180" y="212">условие рецепта</text>
+</svg>
+<figcaption>Первый рецепт прошёл весь круг: детектор <code>qtime-loop</code> (Э4.4) узнаёт <code>qtime.exe</code> по кругу через 12 с на стенде, App даёт совет и кнопку. Урок записан в видении: паттерн выбрали за то, что он воспроизводится на стенде, а не за то, что болит у монтажёра. Настоящие беды — падения <code>fvideo</code>, память, брак рендера — нашёл разбор, а не детектор.</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="work"><span class="n">10</span>Как мы работаем</h2>
+<p>С 21.09.2026 агент проектирует, пишет код и тесты, ведёт документацию и разбирает готовые журналы. Владелец собирает, тестирует, ставит опыты и управляет стендом. Результат стенда — пакет проверки: он и есть свидетельство для закрытия пункта плана.</p>
+
+<figure class="fig">
+<svg viewBox="0 0 1000 250" role="img" aria-label="Цикл работы агента и владельца через пакет проверки">
+  <rect class="b-host" x="10" y="40" width="180" height="104" rx="12"/>
+  <text class="s c-host" x="24" y="62">АГЕНТ</text>
+  <text class="h" x="24" y="86">Правка и ревью</text>
+  <text class="s" x="24" y="106">код, тесты, документы,</text>
+  <text class="s" x="24" y="124">задание request.md</text>
+  <path class="ln" d="M190,92 L212,92"/>
+  <rect class="b-warn" x="214" y="40" width="180" height="104" rx="12"/>
+  <text class="s c-warn" x="228" y="62">ВЛАДЕЛЕЦ</text>
+  <text class="h" x="228" y="86">Хост: Rider</text>
+  <text class="s" x="228" y="106">сборка и тесты; мелкие</text>
+  <text class="s" x="228" y="124">ошибки чинит сам</text>
+  <path class="ln" d="M394,92 L416,92"/>
+  <rect class="b-stand" x="418" y="40" width="180" height="104" rx="12"/>
+  <text class="s c-stand" x="432" y="62">ВЛАДЕЛЕЦ · СТЕНД</text>
+  <text class="h" x="432" y="86">run-check.py</text>
+  <text class="s" x="432" y="106">после зелёного хоста:</text>
+  <text class="s" x="432" y="124">observer.sh, цикл опыта</text>
+  <path class="ln" d="M598,92 L620,92"/>
+  <rect class="box" x="622" y="20" width="180" height="144" rx="12"/>
+  <text class="h" x="636" y="44">checks/&lt;id&gt;/</text>
+  <text class="mono" x="636" y="68">request.md</text>
+  <text class="mono" x="636" y="86">run.json  source.json</text>
+  <text class="mono" x="636" y="104">output.log</text>
+  <text class="mono" x="636" y="122">exit.txt — последним</text>
+  <text class="mono" x="636" y="140">results/  result.md</text>
+  <path class="ln" d="M802,92 L824,92"/>
+  <rect class="b-host" x="826" y="40" width="164" height="104" rx="12"/>
+  <text class="s c-host" x="840" y="62">АГЕНТ</text>
+  <text class="h" x="840" y="86">Разбор</text>
+  <text class="s" x="840" y="106">статус и источник</text>
+  <text class="s" x="840" y="124">каждого числа</text>
+  <path class="ln dash" d="M908,144 C 908,220 100,220 100,146"/>
+  <text class="xs" x="420" y="236">«нужна правка» — новый круг; новый прогон — новый id, старое не перезаписывается</text>
+</svg>
+<figcaption>Статусы — «реализовано», «передано на проверку», «проверено владельцем», «нужна правка». Число, которого прогон не дал, за факт не выдаётся. Работа между машинами переносится <code>scripts/handoff.py</code>: у работы в момент перехода одна машина-источник.</figcaption>
+</figure>
+
+<!-- ============================================================ -->
+<h2 id="status"><span class="n">11</span>Состояние на 11.10.2026</h2>
+<p>Сокращённая таблица из <a href="plan.md">плана</a>; номер этапа — имя, а не очередь.</p>
+<div class="tbl"><table>
+<tr><th>Этап</th><th>Что</th><th>Состояние</th></tr>
+<tr><td>Э0–Э2.1</td><td>каркас, разбор и инвентарь, правила, прогон по хранилищу</td><td><span class="st done">сделано</span></td></tr>
+<tr><td>Э4.0–Э4.3</td><td>наблюдатель, пульт, ETW и чёрный ящик, пассивное подключение (цена наблюдения ≈1 %)</td><td><span class="st done">проверено</span></td></tr>
+<tr><td>Э4.5, Э4.6</td><td>управляемый опыт и пульт для работы</td><td><span class="st done">проверено</span></td></tr>
+<tr><td>Э6.1</td><td>установщик и сторож</td><td><span class="st done">проверено</span></td></tr>
+<tr><td>Э1.1</td><td>измерение видео через ffprobe</td><td><span class="st done">проверено</span></td></tr>
+<tr><td>Э6.2</td><td>полевой минимум: мастер, метки, дежурство, журнал Windows, минидампы</td><td><span class="st field">в поле</span></td></tr>
+<tr><td>Э6.3</td><td>слепок окружения и <code>environment diff</code></td><td><span class="st field">в поле</span></td></tr>
+<tr><td>Э6.4, Э6.5</td><td>файловая активность по минутам; сбои машины из журнала System</td><td><span class="st field">в поле</span></td></tr>
+<tr><td>Э4.4</td><td>первый рецепт <code>qtime-loop</code>: эпизод есть, совет и кнопку осталось проверить опытом</td><td><span class="st work">в работе</span></td></tr>
+<tr><td>Э6.6</td><td>дневная сводка: на стенде проверено 05.10, впереди машина монтажёра</td><td><span class="st work">в работе</span></td></tr>
+<tr><td>Э6.7</td><td>предупреждение «мало места» на экране монтажёра</td><td><span class="st next">написан</span></td></tr>
+<tr><td>—</td><td>датчики машины, повтор рендера, стенд «как у монтажёра», пакет случая, откат к срезам <code>.bNN</code></td><td><span class="st next">впереди</span></td></tr>
+<tr><td>Э2.2, Э3, Э5</td><td>калибровка порогов, сопровождение, лечения</td><td><span class="st off">сняты / заморожены</span></td></tr>
+</table></div>
+
+<!-- ============================================================ -->
+<h2 id="rules"><span class="n">12</span>Правила, на которых всё держится</h2>
+<ul class="inv">
+  <li><b>Доктор ничего не уничтожает</b>Медиа не перезаписываются и не удаляются; кэш переименовывается рядом; заменённое остаётся.</li>
+  <li><b>О материале — сообщить, но не трогать</b>Своего перекодировщика нет; менять материал — решение человека.</li>
+  <li><b>Слова живут только в App</b>В отчёте CLI и в фактах фраз нет; две копии формулировок однажды разойдутся.</li>
+  <li><b>Вердиктов нет ниже окна</b>«Завис» и «норма» — не слова наблюдателя; эпизод называет повторение, а не причину.</li>
+  <li><b>Находка без действия — шум</b>Не можешь предложить кнопку — молчи и пиши в журнал.</li>
+  <li><b>Службы нет</b>Окна видны только из сеанса пользователя; права администратора — одному ETW-помощнику, один раз при установке.</li>
+  <li><b>Границы процессов держатся</b>Ни выход наблюдателя, ни перезапуск сторожа не уносят ProShow; закреплено тестом.</li>
+  <li><b>Полностью локальный</b>Проекты чужие: ни телеметрии, ни отправки наружу, ни автообновления.</li>
+  <li><b>ИИ — в разборе, не в диагностике</b>В продукте арифметика и правила; ИИ работает у инженера.</li>
+  <li><b>Хранилище проектов — только чтение</b>Клиентские проекты и их имена в открытую историю не попадают; в тестах проект зовётся номером.</li>
+</ul>
+
+<footer>
+  Источники: <a href="../README.md">README</a> · <a href="architecture.md">архитектура</a> · <a href="product-context.md">контекст продукта</a> · <a href="vision.md">видение</a> · <a href="plan.md">план</a> · <a href="../install/README.md">установщик</a> · <a href="../lab/README.md">оснастка стенда</a> · README проектов в <code>src/</code>. Значки App и Workbench — картинки владельца из <code>Assets/</code>.
+</footer>
+
+</div>
+</body>
+</html>
