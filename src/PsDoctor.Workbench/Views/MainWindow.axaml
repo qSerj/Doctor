@@ -1,6 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:PsDoctor.Workbench.ViewModels"
+        xmlns:views="using:PsDoctor.Workbench.Views"
         x:Class="PsDoctor.Workbench.Views.MainWindow"
         Width="1180"
         Height="760"
@@ -299,6 +300,9 @@
                      TextWrapping="Wrap" FontFamily="monospace" VerticalContentAlignment="Top" />
           </DockPanel>
         </Grid>
+      </TabItem>
+      <TabItem Header="Диски">
+        <views:DiskActivityView />
       </TabItem>
     </TabControl>
   </Grid>
