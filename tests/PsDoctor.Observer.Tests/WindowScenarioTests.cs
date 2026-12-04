@@ -81,18 +81,15 @@ public sealed class WindowScenarioTests : IAsyncLifetime
         var принят = await _клиент.RunAsync(string.Join('\n',
             Запуск, "wait title \"1.psh\" 600", "render", "wait render-done 3600", "press \"Ok\"", "close", "wait exit 60"));
         var программа = await Программа();
-        // Программа ведёт себя как ProShow: рендер открывает своё окно, а по окончании закрывает его и говорит «готово».
-        программа.OnRender = () =>
-        {
-            программа.OpenDialog(ОкноРендера);
-            _ = Task.Run(async () =>
-            {
-                await Task.Delay(20);
-                программа.CloseDialog(ОкноРендера.Handle);
-                программа.OpenDialog(РендерГотов);
-            });
-        };
+        программа.OnRender = () => программа.OpenDialog(ОкноРендера);
         программа.Title("ProShow Producer - Профиль - 1.psh");
+
+        // Диалог «готово» появляется только после перехода сценария к ожиданию конца рендера.
+        await Ждать(async () => (await Факты(принят.Session)).Any(f =>
+            f.Kind == ScenarioFactKinds.StepStarted && f.Data.GetProperty("line").GetInt32() == 4));
+        Assert.Equal(ОкноРендера.Handle, Assert.Single(программа.Dialogs()).Handle);
+        программа.CloseDialog(ОкноРендера.Handle);
+        программа.OpenDialog(РендерГотов);
 
         var факты = await ДоКонцаСеанса(принят.Session);
 

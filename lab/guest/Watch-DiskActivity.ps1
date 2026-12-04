@@ -4,17 +4,24 @@ param(
     [Parameter(Mandatory)] [ValidateRange(0, 1024)] [int]$DiskNumber,
     [Parameter(Mandatory)] [string]$OutputDirectory,
     [ValidateRange(1, 1440)] [int]$DurationMinutes = 120,
-    [ValidateRange(1, 1048576)] [int]$WriteThresholdKiBPerSecond = 1024
+    [ValidateRange(1, 1048576)] [int]$WriteThresholdKiBPerSecond = 1024,
+    [ValidateRange(1, 65536)] [int]$TraceBudgetMiB = 2048,
+    [string]$TraceProfileXml
 )
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+if (!$TraceProfileXml) {
+    $TraceProfileXml = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'DiskActivity.wprp') -Raw
+}
 $sampleSeconds = 5
 $samplesPerMinute = 12
 $samplesToTrigger = 3
 $traceSeconds = 60
 $traceCooldown = [TimeSpan]::FromMinutes(15)
 $traceLimit = 3
+$traceBudget = [long]$TraceBudgetMiB * 1MB
+$maxTraceBytes = 128MB
 $diskInstance = '^' + $DiskNumber + '(?:\s|$)'
 $wpr = (Get-Command wpr.exe -ErrorAction Stop).Source
 $run = '{0:yyyyMMdd-HHmmss}-{1}' -f [DateTime]::UtcNow, [guid]::NewGuid().ToString('N').Substring(0, 8)
@@ -27,7 +34,19 @@ $originalTemp = @{ TEMP = $env:TEMP; TMP = $env:TMP; SystemTemp = $env:SystemTem
 function Write-Entry([string]$Kind, [hashtable]$Fields) {
     $Fields.atUtc = [DateTime]::UtcNow.ToString('o')
     $Fields.kind = $Kind
-    $Fields | ConvertTo-Json -Compress | Add-Content -LiteralPath $journal -Encoding utf8
+    $line = ($Fields | ConvertTo-Json -Compress) + [Environment]::NewLine
+    for ($attempt = 0; ; $attempt++) {
+        try {
+            [IO.File]::AppendAllText($journal, $line)
+            return
+        } catch {
+            $failure = $_.Exception.GetBaseException()
+            $code = $failure.HResult -band 0xffff
+            # SFTP может ненадолго открыть тот же журнал без совместной записи.
+            if ($failure -isnot [IO.IOException] -or $code -notin 32, 33 -or $attempt -ge 5) { throw }
+            Start-Sleep -Milliseconds (50 * [math]::Pow(2, $attempt))
+        }
+    }
 }
 
 function Read-Disk {
@@ -37,7 +56,44 @@ function Read-Disk {
     return $disk
 }
 
+function Get-TraceBytes {
+    return [long](Get-ChildItem -LiteralPath $OutputDirectory -Filter '*.etl' -File | Measure-Object Length -Sum).Sum
+}
+
+function Read-RecentCaptures([DateTimeOffset]$Since) {
+    foreach ($file in Get-ChildItem -LiteralPath $OutputDirectory -Filter '*.jsonl' -File) {
+        if ($file.LastWriteTimeUtc -lt $Since.UtcDateTime) { continue }
+        foreach ($match in Select-String -LiteralPath $file.FullName -SimpleMatch '"kind":"trace-started"') {
+            try { $event = $match.Line | ConvertFrom-Json -ErrorAction Stop }
+            catch { continue }
+            $at = [DateTimeOffset]::MinValue
+            if ($event.kind -eq 'trace-started' -and [DateTimeOffset]::TryParse([string]$event.atUtc, [ref]$at) -and $at -ge $Since) {
+                $at
+            }
+        }
+    }
+}
+
+function Save-Trace([string]$Path) {
+    $output = & $wpr -stop $Path -skipPdbGen 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        Write-Entry 'trace-stopped' @{ path = $Path; success = $false; output = $output -join "`n" }
+        return $false
+    }
+
+    $size = (Get-Item -LiteralPath $Path).Length
+    if ($size -gt $maxTraceBytes -or (Get-TraceBytes) -gt $traceBudget) {
+        # Удаляем только файл этого захвата, если он вывел сохранённые трассы за пределы лимита.
+        Remove-Item -LiteralPath $Path
+        Write-Entry 'trace-stopped' @{ path = $Path; success = $false; bytes = $size; reason = 'Трасса превысила лимит размера или остаток лимита хранения' }
+    } else {
+        Write-Entry 'trace-stopped' @{ path = $Path; success = $true; bytes = $size }
+    }
+    return $true
+}
+
 Write-Entry 'started' @{
+    computer = $env:COMPUTERNAME
     disk = $DiskNumber
     durationMinutes = $DurationMinutes
     sampleSeconds = $sampleSeconds
@@ -45,12 +101,17 @@ Write-Entry 'started' @{
     samplesToTrigger = $samplesToTrigger
     traceSeconds = $traceSeconds
     traceLimit = $traceLimit
+    traceBudgetMiB = $TraceBudgetMiB
+    maxTraceMiB = $maxTraceBytes / 1MB
 }
 
 $clock = [Diagnostics.Stopwatch]::StartNew()
 $duration = [TimeSpan]::FromMinutes($DurationMinutes)
 $capturePath = $null
-$lastTrace = $traceCooldown.Negate()
+$traceTimes = [Collections.Generic.Queue[DateTimeOffset]]::new()
+foreach ($at in Read-RecentCaptures ([DateTimeOffset]::UtcNow.AddDays(-1)) | Sort-Object) { $traceTimes.Enqueue($at) }
+$lastTrace = [DateTimeOffset]::MinValue
+if ($traceTimes.Count -gt 0) { $lastTrace = @($traceTimes)[-1] }
 $traceCount = 0
 $streak = 0
 $bucket = $null
@@ -62,6 +123,8 @@ try {
     $env:TEMP = $traceTemp
     $env:TMP = $traceTemp
     $env:SystemTemp = $traceTemp
+    $profilePath = Join-Path $traceTemp 'DiskActivity.wprp'
+    [IO.File]::WriteAllText($profilePath, $TraceProfileXml, [Text.UTF8Encoding]::new($false))
 
     $disk = Read-Disk
     $previousAt = $clock.Elapsed
@@ -70,10 +133,7 @@ try {
         Start-Sleep -Seconds $sampleSeconds
         $i++
         if ($capturePath -and $clock.Elapsed -ge $captureUntil) {
-            $output = & $wpr -stop $capturePath -skipPdbGen 2>&1
-            $success = $LASTEXITCODE -eq 0
-            Write-Entry 'trace-stopped' @{ path = $capturePath; success = $success; output = $output -join "`n" }
-            if ($success) { $capturePath = $null }
+            if (Save-Trace $capturePath) { $capturePath = $null }
             else { throw 'WPR не сохранил трассу' }
         }
 
@@ -112,10 +172,18 @@ try {
             $bucket = $null
         }
 
+        $wallTime = [DateTimeOffset]::UtcNow
+        while ($traceTimes.Count -gt 0 -and $traceTimes.Peek() -le $wallTime.AddDays(-1)) {
+            $null = $traceTimes.Dequeue()
+        }
         if (!$capturePath -and $streak -ge $samplesToTrigger -and
-            $traceCount -lt $traceLimit -and $now - $lastTrace -ge $traceCooldown -and
+            $traceTimes.Count -lt $traceLimit -and $wallTime - $lastTrace -ge $traceCooldown -and
             ($duration - $now).TotalSeconds -gt $traceSeconds + $sampleSeconds) {
-            $lastTrace = $now
+            $lastTrace = $wallTime
+            if ((Get-TraceBytes) -ge $traceBudget) {
+                Write-Entry 'trace-skipped' @{ reason = 'Исчерпан лимит хранения трасс' }
+                continue
+            }
             $status = & $wpr -status 2>&1 | Out-String
             if ($LASTEXITCODE -ne 0 -or $status -notmatch 'WPR is not recording') {
                 Write-Entry 'trace-skipped' @{ reason = 'WPR занят или статус не распознан'; output = $status.Trim() }
@@ -123,7 +191,7 @@ try {
             }
 
             $path = Join-Path $OutputDirectory "$run-$($traceCount + 1).etl"
-            $output = & $wpr -start DiskIO.light -start FileIO.light -recordtempto $traceTemp 2>&1
+            $output = & $wpr -start "$profilePath!PsDoctorDisk.Light" -recordtempto $traceTemp 2>&1
             if ($LASTEXITCODE -ne 0) {
                 Write-Entry 'trace-skipped' @{ reason = 'WPR не запустился'; output = $output -join "`n" }
                 continue
@@ -131,6 +199,7 @@ try {
             $capturePath = $path
             $captureUntil = $clock.Elapsed + [TimeSpan]::FromSeconds($traceSeconds)
             $traceCount++
+            $traceTimes.Enqueue($wallTime)
             Write-Entry 'trace-started' @{ path = $capturePath; writeBytesPerSecond = $rate }
         }
     }
@@ -143,8 +212,7 @@ try {
 } finally {
     try {
         if ($capturePath) {
-            $output = & $wpr -stop $capturePath -skipPdbGen 2>&1
-            Write-Entry 'trace-stopped' @{ path = $capturePath; success = $LASTEXITCODE -eq 0; output = $output -join "`n" }
+            $null = Save-Trace $capturePath
         }
     } finally {
         $env:TEMP = $originalTemp.TEMP

@@ -24,7 +24,7 @@ public sealed record WatchdogTiming(TimeSpan Poll, TimeSpan Timeout, int Misses)
 /// Заданный путь берётся как есть, даже если файла нет: ошибка инженера видна, а не маскируется найденным.
 /// </param>
 public sealed record InstalledSettings(string Listen, IReadOnlyList<IPNetwork> AllowNetworks, WatchdogTiming Watchdog, RetentionLimits Retention,
-    bool Watch = false, string? ProgramPath = null)
+    bool Watch = false, string? ProgramPath = null, DiskTelemetrySettings? DiskTelemetry = null)
 {
     /// <summary>
     /// Первые пределы хранения — из веса сеанса рендера в <c>e43-render-002</c>: 12,5 мин рендера — журнал 12,7 МБ
@@ -108,6 +108,10 @@ public sealed record InstalledSettings(string Listen, IReadOnlyList<IPNetwork> A
             return (null, "retention: days, megabytes и markedDays больше нуля");
         }
 
+        var disk = dto.DiskActivity;
+        if (disk?.Disks is { } numbers && (numbers.Any(number => number < 0) || numbers.Distinct().Count() != numbers.Length))
+            return (null, "diskActivity.disks: ожидаются уникальные неотрицательные номера дисков");
+
         return (new InstalledSettings(
             listen,
             networks,
@@ -115,7 +119,11 @@ public sealed record InstalledSettings(string Listen, IReadOnlyList<IPNetwork> A
             new RetentionLimits(TimeSpan.FromDays(days), (long)(megabytes * 1024 * 1024), TimeSpan.FromDays(markedDays)),
             dto.Watch ?? d.Watch,
             // Путь не проверяется: в Core нет Windows-семантики путей, а есть ли файл, сторож пишет в журнал.
-            string.IsNullOrWhiteSpace(dto.ProgramPath) ? null : dto.ProgramPath.Trim()), null);
+            string.IsNullOrWhiteSpace(dto.ProgramPath) ? null : dto.ProgramPath.Trim(),
+            disk is not null
+                ? new DiskTelemetrySettings(string.IsNullOrWhiteSpace(disk.Directory) ? null : disk.Directory.Trim(),
+                    disk.Disks is { Length: > 0 } ? disk.Disks : null, disk.ProcessMonitoring ?? disk.AutoCapture, disk.Enabled)
+                : null), null);
     }
 
     private static readonly JsonSerializerOptions Json = new()
@@ -126,7 +134,9 @@ public sealed record InstalledSettings(string Listen, IReadOnlyList<IPNetwork> A
     };
 
     private sealed record Dto(string? Listen, string[]? AllowNetworks, WatchdogDto? Watchdog, RetentionDto? Retention, bool? Watch,
-        string? ProgramPath);
+        string? ProgramPath, DiskDto? DiskActivity);
+
+    private sealed record DiskDto(bool Enabled, string? Directory, int[]? Disks, bool AutoCapture, bool? ProcessMonitoring);
 
     private sealed record WatchdogDto(double? PollSeconds, double? TimeoutSeconds, int? Misses);
 

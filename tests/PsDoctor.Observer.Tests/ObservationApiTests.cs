@@ -635,6 +635,32 @@ public sealed class ObservationApiTests : IAsyncLifetime
         await сеанс.FinishAsync(SessionEndReasons.Stopped).WaitAsync(Терпение);
     }
 
+    [Fact]
+    public async Task Остановка_сеанса_ждёт_пока_владелец_закончит_обработку_журнала()
+    {
+        var обработкаНачата = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var можноЗавершить = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var сеанс = ObservationSession.Open(_каталог, SessionIds.New(DateTime.UtcNow, _ => false), new ObserverHealth("тест", null), _ =>
+        {
+            обработкаНачата.SetResult();
+            можноЗавершить.Task.GetAwaiter().GetResult();
+        });
+        var закрытие = Task.Run(() => сеанс.FinishAsync(SessionEndReasons.ProgramExited));
+        Task? остановка = null;
+        try
+        {
+            await обработкаНачата.Task.WaitAsync(Терпение);
+            остановка = сеанс.FinishAsync(SessionEndReasons.ObserverShutdown);
+            Assert.False(остановка.IsCompleted);
+        }
+        finally
+        {
+            можноЗавершить.TrySetResult();
+            await закрытие.WaitAsync(Терпение);
+        }
+        await остановка!.WaitAsync(Терпение);
+    }
+
     /// <summary>Писатель журнала, у которого кончилось место: первые строки пишутся, дальше отказ.</summary>
     private sealed class Кончилось(int строк) : TextWriter
     {

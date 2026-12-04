@@ -1,0 +1,34 @@
+<WindowsPerformanceRecorder Version="1.0">
+  <Profiles>
+    <SystemCollector Id="DoctorDiskCollector" Name="NT Kernel Logger">
+      <BufferSize Value="256" />
+      <Buffers Value="256" />
+    </SystemCollector>
+    <SystemProvider Id="DoctorDiskProvider">
+      <Keywords>
+        <Keyword Value="DiskIO" />
+        <Keyword Value="DiskIOInit" />
+        <Keyword Value="FileIO" />
+        <Keyword Value="FileIOInit" />
+        <Keyword Value="ProcessThread" />
+        <Keyword Value="Loader" />
+      </Keywords>
+    </SystemProvider>
+    <Profile Id="PsDoctorDisk.Light.Memory" Name="PsDoctorDisk" Description="PsDoctor disk and file I/O"
+             LoggingMode="Memory" DetailLevel="Light">
+      <Collectors>
+        <SystemCollectorId Value="DoctorDiskCollector">
+          <SystemProviderId Value="DoctorDiskProvider" />
+        </SystemCollectorId>
+      </Collectors>
+    </Profile>
+    <Profile Id="PsDoctorDisk.Light.File" Name="PsDoctorDisk" Description="PsDoctor disk and file I/O"
+             LoggingMode="File" DetailLevel="Light">
+      <Collectors>
+        <SystemCollectorId Value="DoctorDiskCollector">
+          <SystemProviderId Value="DoctorDiskProvider" />
+        </SystemCollectorId>
+      </Collectors>
+    </Profile>
+  </Profiles>
+</WindowsPerformanceRecorder>

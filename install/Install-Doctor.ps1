@@ -218,6 +218,9 @@ try {
   "watchdog": { "pollSeconds": 10, "timeoutSeconds": 5, "misses": 3 },
   // Дежурство: наблюдатель сам подключается к каждому запущенному ProShow и пишет, ничего не показывая.
   "watch": true,
+  // Дисковое наблюдение включается на нужный период. processMonitoring сохраняет эпизоды записи по процессам.
+  // Можно задать "disks": [1] и "directory": "D:\\PsDoctor\\disks".
+  "diskActivity": { "enabled": false, "processMonitoring": false },
   // ProShow, за которым следит Doctor. Нет поля — ассоциация .psh, затем Photodex\ProShow Producer в Program Files.
   // "programPath": "C:\\Program Files (x86)\\Photodex\\ProShow Producer\\proshow.exe",
   // Обычный сеанс живёт days дней; все сеансы вместе — не больше megabytes. Сеансы мастера, с меткой и с эпизодом — markedDays.

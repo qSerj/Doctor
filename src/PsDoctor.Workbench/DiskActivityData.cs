@@ -5,7 +5,8 @@ namespace PsDoctor.Workbench;
 public sealed record DiskActivitySource(string Name, string Folder);
 
 public sealed record DiskActivityMinute(int Disk, DateTimeOffset At, double Seconds,
-    long ReadBytes, long WriteBytes, long ReadOps, long WriteOps, int Samples, int Missing, double PeakWriteBytesPerSecond)
+    long ReadBytes, long WriteBytes, long ReadOps, long WriteOps, int Samples, int Missing, double PeakWriteBytesPerSecond,
+    double? BusySeconds = null, double? BusySampleSeconds = null)
 {
     public DateTimeOffset From => At.AddSeconds(-Seconds);
     public double ReadRate => Seconds > 0 ? ReadBytes / Seconds : 0;
@@ -14,25 +15,44 @@ public sealed record DiskActivityMinute(int Disk, DateTimeOffset At, double Seco
     public string ReadSize => DiskActivityData.Size(ReadBytes);
     public string WriteSize => DiskActivityData.Size(WriteBytes);
     public string PeakWriteSize => DiskActivityData.Size(PeakWriteBytesPerSecond) + "/с";
+    public string BusyLabel => BusySampleSeconds is > 0 ? $"{BusySeconds / BusySampleSeconds:P0}" : "—";
 }
 
-public sealed record DiskActivityWrite(string Process, int Pid, string? Path, double Bytes, double Operations)
+public sealed record DiskActivityWrite(string Process, int Pid, string? Path, double Bytes, double Operations,
+    string? ImagePath = null, string? CommandLine = null, DateTimeOffset? StartedAt = null, int? ParentPid = null)
 {
     public string Size => DiskActivityData.Size(Bytes);
     public string ProcessLabel => Pid < 0 ? Process : $"{Process} ({Pid})";
     public string OperationsLabel => Operations.ToString("N0");
+    public string? Target => Path ?? ImagePath;
+    public bool HasCommandLine => !string.IsNullOrEmpty(CommandLine);
 }
 
-public sealed record DiskActivityTraceReport(string? Trace, int? DiskNumber, double DurationSeconds, int EventsLost,
+public sealed record DiskActivityTraceReport(string? Trace, int? DiskNumber, double DurationSeconds, long EventsLost,
     double? DiskWriteBytes, double? DiskWriteOperations, DiskActivityWrite[]? DiskWritesByProcess,
-    DiskActivityWrite[]? DiskWritesByFile, string? FileWriteVolume, DiskActivityWrite[]? FileWritesByFile);
+    DiskActivityWrite[]? DiskWritesByFile, string? FileWriteVolume, DiskActivityWrite[]? FileWritesByFile,
+    DiskActivitySecond[]? Timeline = null);
+
+public sealed record DiskActivitySecond(DateTimeOffset At, long Bytes, long Operations)
+{
+    public string TimeLabel => At.ToLocalTime().ToString("dd.MM HH:mm:ss");
+    public string Size => DiskActivityData.Size(Bytes);
+}
 
 public sealed record DiskActivityCapture(string Id, int Disk, DateTimeOffset? At, string State,
-    string? LocalTrace, DiskActivityTraceReport? Report, string? Detail = null)
+    string? LocalTrace, DiskActivityTraceReport? Report, string? Detail = null, long? Bytes = null, string? Origin = null)
 {
     public string Label => At is { } time
-        ? $"{time.ToLocalTime():dd.MM HH:mm:ss} · {State}"
-        : $"{Id} · {State}";
+        ? $"{time.ToLocalTime():dd.MM HH:mm:ss} · {ReportState}" +
+          (Origin is null ? "" : Origin == "automatic" ? " · авто" : " · вручную")
+        : $"{Id} · {ReportState}";
+
+    private string ReportState => Report is not null && State != "частичный отчёт" ? "отчёт готов" : State switch
+    {
+        "сохранена" => "ждёт разбора",
+        "запись" when At is { } time && DateTimeOffset.UtcNow - time > TimeSpan.FromMinutes(3) => "нет результата",
+        _ => State,
+    };
 }
 
 public sealed record DiskActivityPlot(DateTimeOffset From, DateTimeOffset To,
@@ -48,7 +68,7 @@ internal sealed record DiskActivityData(IReadOnlyList<DiskActivityMinute> Minute
 
     private sealed record JournalEntry(string? Kind, DateTimeOffset? AtUtc, int? Disk, double Seconds, long ReadBytes,
         long WriteBytes, long ReadOps, long WriteOps, int Samples, int Missing, double PeakWriteBytesPerSecond,
-        string? Path, bool? Success, string? Reason, string? Message);
+        string? Path, bool? Success, string? Reason, string? Message, long? Bytes);
 
     public static DiskActivityData Load(string folder)
     {
@@ -97,9 +117,9 @@ internal sealed record DiskActivityData(IReadOnlyList<DiskActivityMinute> Minute
                             var key = TraceName(path);
                             captures.TryGetValue(key, out var previous);
                             var state = entry.Kind == "trace-started" ? "запись" :
-                                entry.Success == true ? "сохранена" : "ошибка сохранения";
+                                entry.Success == true ? "сохранена" : "не сохранена";
                             captures[key] = new DiskActivityCapture(key, number, previous?.At ?? at, state,
-                                localTraces.GetValueOrDefault(key), null);
+                                localTraces.GetValueOrDefault(key), null, entry.Reason, entry.Bytes);
                             break;
                         case "trace-skipped" or "error":
                             var id = $"{TraceName(file)}-{at:O}";

@@ -19,6 +19,8 @@ public sealed class ObservationService : IAsyncDisposable
     private readonly Func<DateTime> utcNow;
     private readonly Lock gate = new();
     private ObservationSession? current;
+    // После закрытия журнала новый запуск уже возможен. При остановке всё равно нужно дождаться записи сводки прежнего сеанса.
+    private readonly HashSet<ObservationSession> openSessions = [];
     private CancellationTokenSource? scenario;
     // Сеансы, открытые под запуск или подключение, которые отвергнуты до начала наблюдения. В списке их нет,
     // журнал удаляется, как только сеанс закрыт: пустой сеанс нельзя выдавать за наблюдение.
@@ -95,6 +97,7 @@ public sealed class ObservationService : IAsyncDisposable
                     showPath: ((LaunchStep)parsed.Scenario.Steps[0]).ShowPath,
                     origin: origin);
                 current = session;
+                openSessions.Add(session);
                 RecordEnvironment(session, environment);
                 if (OperatingSystem.IsWindows() && launcher is ProShowLauncher proshow)
                 {
@@ -153,6 +156,7 @@ public sealed class ObservationService : IAsyncDisposable
                 SessionIds.New(utcNow(), id => File.Exists(Path.Combine(directory, id + SessionIds.JournalExtension))),
                 build, OnFinished, origin: origin);
             current = session;
+            openSessions.Add(session);
             try
             {
                 RecordEnvironment(session, environment);
@@ -577,16 +581,13 @@ public sealed class ObservationService : IAsyncDisposable
     /// <summary>Остановка наблюдателя: сеанс закрывается, программа продолжает работать.</summary>
     public async ValueTask DisposeAsync()
     {
-        ObservationSession? session;
+        ObservationSession[] sessions;
         lock (gate)
         {
-            session = current;
+            sessions = [.. openSessions];
             scenario?.Cancel();
         }
-        if (session is not null)
-        {
-            await session.FinishAsync(SessionEndReasons.ObserverShutdown).ConfigureAwait(false);
-        }
+        await Task.WhenAll(sessions.Select(session => session.FinishAsync(SessionEndReasons.ObserverShutdown))).ConfigureAwait(false);
     }
 
     private static RunResult Refuse(int status, ObserverError error) => new(null, status, error);
@@ -651,18 +652,7 @@ public sealed class ObservationService : IAsyncDisposable
     private void Discard(ObservationSession session)
     {
         discarded.Add(session.Id);
-        _ = Task.Run(async () =>
-        {
-            await session.FinishAsync(SessionEndReasons.NoProgram).ConfigureAwait(false);
-            try
-            {
-                File.Delete(session.JournalPath);
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-            {
-                // Файл остаётся на диске, но в список и в API не попадает до перезапуска наблюдателя.
-            }
-        });
+        _ = Task.Run(() => session.FinishAsync(SessionEndReasons.NoProgram));
     }
 
     private void OnFinished(ObservationSession session)
@@ -670,21 +660,36 @@ public sealed class ObservationService : IAsyncDisposable
         bool rejected;
         lock (gate)
         {
-            if (current == session)
-            {
-                current = null;
-            }
             rejected = discarded.Contains(session.Id);
         }
-        // Краткая запись — до прохода хранения: журнал может уйти, а запись для дневной сводки остаётся (Э6.6).
-        if (!rejected && SessionBrief.FromFacts(session.Id, session.Log.After(0)) is { } brief)
+        try
         {
-            WriteBrief(brief);
+            if (rejected)
+            {
+                try
+                {
+                    File.Delete(session.JournalPath);
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    // Файл остаётся на диске, но в список и в API не попадает до перезапуска наблюдателя.
+                }
+            }
+            else if (SessionBrief.FromFacts(session.Id, session.Log.After(0)) is { } brief)
+            {
+                // Краткая запись остаётся после удаления журнала по сроку хранения (Э6.6).
+                WriteBrief(brief);
+            }
         }
-        if (retention is not null)
+        finally
         {
-            _ = Task.Run(Sweep);
+            lock (gate)
+            {
+                if (current == session) current = null;
+                openSessions.Remove(session);
+            }
         }
+        if (retention is not null) _ = Task.Run(Sweep);
     }
 
     /// <summary>Краткая запись сеанса рядом с журналом: <c>&lt;сеанс&gt;.brief.json</c>. Хранение журналов её не удаляет.</summary>

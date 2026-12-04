@@ -383,8 +383,15 @@ public sealed class ObservationSession : IProgramEvents
             // Повторный Complete ничего не стоит и ничего не бросает: порядок «закрыть журнал, потом файл» сохранён,
             // а закрытие журнала гарантировано и тогда, когда до него не дошло.
             Log.Complete();
-            finished.TrySetResult();
-            onFinished(this);
+            try
+            {
+                onFinished(this);
+            }
+            finally
+            {
+                // Владелец сеанса сохраняет краткую сводку. Остановка тоже должна дождаться её записи.
+                finished.TrySetResult();
+            }
         }
     }
 

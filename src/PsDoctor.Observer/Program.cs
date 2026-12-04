@@ -1,4 +1,5 @@
 using System.Text;
+using PsDoctor.Infrastructure.Installation;
 using PsDoctor.Observer;
 
 Console.OutputEncoding = Encoding.UTF8;
@@ -6,14 +7,15 @@ Console.OutputEncoding = Encoding.UTF8;
 if (args.Length > 0 && args[0] == "--etw-helper")
 {
     var data = args.Length == 3 && args[1] == "--data" ? args[2] : ObserverOptions.DefaultDataDirectory;
-    return await EtwHelper.RunAsync(data);
+    var settings = args.Length == 1 ? InstalledLayout.Current.LoadSettings().Settings : null;
+    return await EtwHelper.RunAsync(data, diskSettings: settings?.DiskTelemetry);
 }
 
 if (args is ["--watchdog"])
 {
     using var stopping = new CancellationTokenSource();
     Console.CancelKeyPress += (_, e) => { e.Cancel = true; stopping.Cancel(); };
-    return await new Watchdog(PsDoctor.Infrastructure.Installation.InstalledLayout.Current, Environment.ProcessPath!)
+    return await new Watchdog(InstalledLayout.Current, Environment.ProcessPath!)
         .RunAsync(stopping.Token);
 }
 

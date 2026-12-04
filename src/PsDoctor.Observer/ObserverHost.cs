@@ -76,6 +76,33 @@ public static class ObserverHost
             warnings: warnings.Read);
         app.Lifetime.ApplicationStarted.Register(summaries.Start);
         app.Lifetime.ApplicationStopping.Register(summaries.Dispose);
+        var disks = new DiskActivityKeeper(service.DataDirectory, options.DiskTelemetry ?? new(Enabled: false));
+        app.Lifetime.ApplicationStarted.Register(disks.Start);
+        app.Lifetime.ApplicationStopping.Register(disks.Dispose);
+        app.MapGet(ObserverRoutes.Disks, (int? hours) =>
+            Results.Json(disks.Snapshot(Math.Clamp(hours ?? 24, 1, DiskActivityKeeper.HistoryHours)), ObservationJson.Options));
+        app.MapPost(ObserverRoutes.DiskCaptures, async (HttpContext context) =>
+        {
+            DiskCaptureRequest? request;
+            try
+            {
+                request = await context.Request.ReadFromJsonAsync<DiskCaptureRequest>(ObservationJson.Options, context.RequestAborted);
+            }
+            catch (Exception e) when (e is JsonException or InvalidOperationException)
+            {
+                request = null;
+            }
+            if (request is null || request.Disk < 0 || request.Seconds is < 15 or > 120)
+                return Results.Json(new ObserverError(ObserverErrors.BadRequest), ObservationJson.Options, statusCode: StatusCodes.Status400BadRequest);
+            var (capture, error) = disks.Capture(request);
+            return capture is not null
+                ? Results.Json(capture, ObservationJson.Options, statusCode: StatusCodes.Status202Accepted)
+                : Results.Json(new ObserverError(error ?? ObserverErrors.BadRequest), ObservationJson.Options, statusCode: StatusCodes.Status409Conflict);
+        });
+        app.MapGet(ObserverRoutes.DiskCaptures + "/{id}", (string id) =>
+            disks.FindCapture(id) is { } capture
+                ? Results.Json(capture, ObservationJson.Options)
+                : Results.NotFound());
         var stopping = app.Lifetime.ApplicationStopping;
         // Остановка наблюдателя закрывает сеанс, но не программу.
         app.Lifetime.ApplicationStopped.Register(() => service.DisposeAsync().AsTask().GetAwaiter().GetResult());

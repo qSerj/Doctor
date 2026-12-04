@@ -1,3 +1,7 @@
+using System.Net;
+using System.Net.Http.Json;
+using PsDoctor.Core.Observation;
+using PsDoctor.Observer.Client;
 using PsDoctor.Workbench.ViewModels;
 using Xunit;
 
@@ -5,6 +9,33 @@ namespace PsDoctor.Workbench.Tests;
 
 public sealed class DiskActivityViewModelTests
 {
+    [Fact]
+    public async Task Подключённая_машина_показывает_диски_и_готовый_захват_без_архивной_папки()
+    {
+        var сейчас = DateTimeOffset.UtcNow;
+        var сводка = new DiskTelemetrySnapshot("WORKHORSE", DiskTelemetryStates.Recording, null, [1],
+            [new DiskMinute(1, сейчас.AddMinutes(-1), 60, 120, 180, 4, 7, 128, 0, 12, 12, 60)], сейчас,
+            [new DiskCaptureResult("отчёт", 1, сейчас.AddSeconds(-90), "complete", "manual",
+                Seconds: 15, WriteBytes: 150, WriteOps: 6, Processes: [new DiskCaptureWrite(12, "браузер", null, 150, 6)])]);
+        using var клиент = new ObserverClient(new Uri("http://localhost:8100/"), "ключ", new ОтветНаблюдателя(сводка));
+        var пульт = new DiskActivityViewModel(settingsPath: null, openArchive: false);
+        пульт.SetObserver(клиент, "рабочий компьютер");
+
+        await пульт.RefreshAsync();
+
+        Assert.False(пульт.ShowArchive);
+        Assert.Empty(пульт.Sources);
+        Assert.Equal("WORKHORSE", пульт.SourceStatus);
+        Assert.Equal(1, пульт.SelectedDisk);
+        Assert.Equal(180L, Assert.Single(пульт.Minutes).WriteBytes);
+        Assert.Contains("диск занят", пульт.Summary);
+        Assert.Equal("браузер", Assert.Single(пульт.SelectedCapture!.Report!.DiskWritesByProcess!).Process);
+
+        пульт.SetObserver(null, "другой компьютер");
+        Assert.Empty(пульт.Minutes);
+        Assert.Null(пульт.SelectedCapture);
+    }
+
     [Fact]
     public async Task Текущий_журнал_с_оборванной_строкой_открывается_и_находит_отчёт_по_имени_трассы()
     {
@@ -40,10 +71,32 @@ public sealed class DiskActivityViewModelTests
             Assert.Equal("firefox", Assert.Single(захват.Report!.DiskWritesByProcess!).Process);
             Assert.Contains("Непрочитанных записей и файлов: 1", пульт.Status);
             Assert.Contains("firefox", пульт.ExportMarkdown());
+
+            await File.WriteAllTextAsync(Path.Combine(папка.FullName, "source.ssh.json"), """
+                {"Target":"-недопустимый","RemoteDirectory":"/D:/PsDoctor-DiskWatch"}
+                """);
+            await пульт.RefreshAsync();
+
+            Assert.Contains("Ошибка SSH", пульт.SourceStatus);
+            Assert.Equal(180L, Assert.Single(пульт.Minutes).WriteBytes);
+            Assert.NotNull(пульт.SelectedCapture?.Report);
         }
         finally
         {
             папка.Delete(recursive: true);
+        }
+    }
+
+    private sealed class ОтветНаблюдателя(DiskTelemetrySnapshot сводка) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Assert.Equal(ObserverRoutes.Disks, request.RequestUri!.AbsolutePath);
+            Assert.Equal("Bearer", request.Headers.Authorization?.Scheme);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(сводка, options: ObservationJson.Options),
+            });
         }
     }
 }

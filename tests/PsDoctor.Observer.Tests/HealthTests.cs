@@ -2,7 +2,9 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Builder;
+using PsDoctor.Core.Observation;
 using PsDoctor.Observer;
+using PsDoctor.Observer.Client;
 using Xunit;
 
 namespace PsDoctor.Observer.Tests;
@@ -51,6 +53,23 @@ public sealed class HealthTests : IAsyncLifetime
         using var ответ = await _клиент.GetAsync("/health");
 
         Assert.Equal(HttpStatusCode.Unauthorized, ответ.StatusCode);
+    }
+
+    [Fact]
+    public async Task Сводки_дисков_требуют_ключ_и_сообщают_о_выключенном_сборе()
+    {
+        using var ответ = await _клиент.GetAsync(ObserverRoutes.Disks);
+        Assert.Equal(HttpStatusCode.Unauthorized, ответ.StatusCode);
+
+        using var клиент = new ObserverClient(_клиент.BaseAddress!, Ключ);
+        var сводка = await клиент.DiskActivityAsync(1);
+        Assert.Equal(DiskTelemetryStates.Disabled, сводка.State);
+        Assert.Empty(сводка.Minutes);
+
+        var отказ = await Assert.ThrowsAsync<ObserverException>(
+            () => клиент.CaptureDiskAsync(new DiskCaptureRequest(0, 60)));
+        Assert.Equal(HttpStatusCode.Conflict, отказ.Status);
+        Assert.Equal(ObserverErrors.DiskMonitoringDisabled, отказ.Error?.Error);
     }
 
     [Fact]

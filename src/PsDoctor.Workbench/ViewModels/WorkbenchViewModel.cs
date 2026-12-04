@@ -118,6 +118,8 @@ public sealed class WorkbenchViewModel : ObservableObject, IDisposable
         this.presetsDirectory = presetsDirectory ?? (settingsPath is null ? null : WorkbenchPreset.DirectoryFor(settingsPath));
         this.pollInterval = pollInterval ?? DefaultPollInterval;
         this.streamRetryPause = streamRetryPause ?? DefaultStreamRetryPause;
+        DiskActivity = new DiskActivityViewModel(settingsPath is null ? null :
+            Path.Combine(Path.GetDirectoryName(Path.GetFullPath(settingsPath))!, "disk-sources.json"), openArchive: false);
 
         var saved = settingsPath is null ? new WorkbenchSettings() : WorkbenchSettings.Load(settingsPath);
         address = this.environment(ObserverConnection.UrlVariable) ?? saved.Address ?? "";
@@ -521,12 +523,16 @@ public sealed class WorkbenchViewModel : ObservableObject, IDisposable
         _ => Task.CompletedTask,
     };
 
+    public DiskActivityViewModel DiskActivity { get; }
+
     /// <summary>
     /// Связывается с наблюдателем: читает ключ из файла, спрашивает <c>/health</c>, берёт сеансы и начинает опрос.
     /// Опрос идёт и тогда, когда наблюдатель пока не отвечает: поднимется — пульт увидит сам.
     /// </summary>
     public async Task ConnectAsync()
     {
+        var label = SelectedPreset?.Name ?? Address;
+        DiskActivity.SetObserver(null, label);
         await StopBeatAsync();
         await StopPumpAsync();
         client?.Dispose();
@@ -566,6 +572,7 @@ public sealed class WorkbenchViewModel : ObservableObject, IDisposable
         }
 
         client = connect(uri, key);
+        DiskActivity.SetObserver(client, label);
         Refresh();
         beatCancel = new CancellationTokenSource();
         await PollAsync(beatCancel.Token);
@@ -755,6 +762,7 @@ public sealed class WorkbenchViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
+        DiskActivity.SetVisible(false);
         beatCancel?.Cancel();
         beatCancel?.Dispose();
         beatCancel = null;

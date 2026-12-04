@@ -42,6 +42,31 @@ public sealed class ObserverClient : IDisposable
         return await ReadAsync<ObserverHealth>(response, timeout.Token).ConfigureAwait(false);
     }
 
+    public async Task<DiskTelemetrySnapshot> DiskActivityAsync(int hours, CancellationToken cancellationToken = default)
+    {
+        using var timeout = Limit(cancellationToken);
+        var path = $"{ObserverRoutes.Disks}?hours={hours.ToString(CultureInfo.InvariantCulture)}";
+        using var response = await http.GetAsync(path, timeout.Token).ConfigureAwait(false);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+            throw new ObserverException(response.StatusCode, new ObserverError(ObserverErrors.DiskMonitoringUnsupported));
+        return await ReadAsync<DiskTelemetrySnapshot>(response, timeout.Token).ConfigureAwait(false);
+    }
+
+    public async Task<DiskCaptureResult> CaptureDiskAsync(DiskCaptureRequest request, CancellationToken cancellationToken = default)
+    {
+        using var timeout = Limit(cancellationToken);
+        using var response = await http.PostAsJsonAsync(ObserverRoutes.DiskCaptures, request, ObservationJson.Options, timeout.Token)
+            .ConfigureAwait(false);
+        return await ReadAsync<DiskCaptureResult>(response, timeout.Token).ConfigureAwait(false);
+    }
+
+    public async Task<DiskCaptureResult> DiskCaptureAsync(string id, CancellationToken cancellationToken = default)
+    {
+        using var timeout = Limit(cancellationToken);
+        using var response = await http.GetAsync(ObserverRoutes.DiskCapture(id), timeout.Token).ConfigureAwait(false);
+        return await ReadAsync<DiskCaptureResult>(response, timeout.Token).ConfigureAwait(false);
+    }
+
     /// <summary>Отдаёт сценарий на выполнение. Итог сценария — в фактах сеанса после <see cref="RunScenarioAccepted.After"/>.</summary>
     /// <param name="origin">Кто начинает сеанс, <see cref="SessionOrigins"/>; наблюдатель пишет его в журнал.</param>
     public async Task<RunScenarioAccepted> RunAsync(string scenario, CancellationToken cancellationToken = default, string? origin = null)

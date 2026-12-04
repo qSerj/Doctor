@@ -1,27 +1,57 @@
+using System.ComponentModel;
 using System.Text;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Markup.Xaml;
 using Avalonia.Platform.Storage;
+using Avalonia.Threading;
 using PsDoctor.Workbench.ViewModels;
 
 namespace PsDoctor.Workbench.Views;
 
 public sealed partial class DiskActivityView : UserControl
 {
-    private readonly DiskActivityViewModel model =
-        new(Path.Combine(Path.GetDirectoryName(WorkbenchSettings.DefaultPath)!, "disk-sources.json"));
+    private DiskActivityViewModel model => (DiskActivityViewModel)DataContext!;
+    private DiskActivityViewModel? attached;
+    private readonly DispatcherTimer refreshTimer = new() { Interval = TimeSpan.FromMinutes(1) };
 
     public DiskActivityView()
     {
         AvaloniaXamlLoader.Load(this);
-        DataContext = model;
-        Loaded += async (_, _) => await model.RefreshAsync();
+        Loaded += async (_, _) =>
+        {
+            if (DataContext is not DiskActivityViewModel current) return;
+            attached = current;
+            current.SetVisible(true);
+            current.PropertyChanged += ЗахватИзменился;
+            refreshTimer.Start();
+            await current.RefreshAsync();
+        };
+        Unloaded += (_, _) =>
+        {
+            refreshTimer.Stop();
+            if (attached is not { } current) return;
+            attached = null;
+            current.PropertyChanged -= ЗахватИзменился;
+            current.SetVisible(false);
+        };
+        refreshTimer.Tick += async (_, _) =>
+        {
+            if (IsEffectivelyVisible && attached is { } current) await current.RefreshAsync(automatic: true);
+        };
+    }
+
+    private void ЗахватИзменился(object? sender, PropertyChangedEventArgs e)
+    {
+        if (model.Busy || e.PropertyName != nameof(model.HasCaptureReport) ||
+            this.FindControl<TabControl>("ДеталиДиска") is not { } details) return;
+        details.SelectedIndex = model.HasCaptureReport ? 0 : 3;
     }
 
     private async void ИсточникВыбран(object? sender, SelectionChangedEventArgs e)
     {
-        if (sender is ComboBox { SelectedItem: DiskActivitySource source } && source != model.SelectedSource)
+        if (DataContext is DiskActivityViewModel { ShowArchive: true } current &&
+            sender is ComboBox { SelectedItem: DiskActivitySource source } && source != current.SelectedSource)
         {
             model.SelectedSource = source;
             await model.RefreshAsync();
@@ -52,7 +82,14 @@ public sealed partial class DiskActivityView : UserControl
 
     private async void Обновить(object? sender, RoutedEventArgs e) => await model.RefreshAsync();
 
-    private async void Разобрать(object? sender, RoutedEventArgs e) => await model.AnalyzeAsync();
+    private async void ЗапуститьЗахват(object? sender, RoutedEventArgs e) => await model.CaptureAsync();
+
+    private async void Разобрать(object? sender, RoutedEventArgs e)
+    {
+        await model.AnalyzeAsync();
+        if (model.HasCaptureReport && this.FindControl<TabControl>("ДеталиДиска") is { } details)
+            details.SelectedIndex = 0;
+    }
 
     private async void СохранитьОтчёт(object? sender, RoutedEventArgs e)
     {

@@ -302,7 +302,7 @@
         </Grid>
       </TabItem>
       <TabItem Header="Диски">
-        <views:DiskActivityView />
+        <views:DiskActivityView DataContext="{Binding DiskActivity}" />
       </TabItem>
     </TabControl>
   </Grid>

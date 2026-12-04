@@ -19,7 +19,8 @@ namespace PsDoctor.Observer;
 /// установщика по умолчанию. Ни одного ключа — <c>null</c>: наблюдатель стенда ничего не удаляет.
 /// </param>
 public sealed record ObserverOptions(IPAddress Address, int Port, string Key, string? DataDirectory = null, string? ProgramPath = null,
-    RetentionLimits? Retention = null, IReadOnlyList<IPNetwork>? AllowNetworks = null, bool Watch = false)
+    RetentionLimits? Retention = null, IReadOnlyList<IPNetwork>? AllowNetworks = null, bool Watch = false,
+    DiskTelemetrySettings? DiskTelemetry = null)
 {
     public const int DefaultPort = 8100;
 
@@ -38,6 +39,10 @@ public sealed record ObserverOptions(IPAddress Address, int Port, string Key, st
         var networks = new List<IPNetwork>();
         double? keepDays = null, keepMegabytes = null, keepMarkedDays = null;
         var watch = false;
+        var diskActivity = false;
+        var autoCapture = false;
+        string? diskDirectory = null;
+        var disks = new HashSet<int>();
 
         for (var i = 0; i < args.Count; i++)
         {
@@ -82,6 +87,21 @@ public sealed record ObserverOptions(IPAddress Address, int Port, string Key, st
                 case "--watch":
                     watch = true;
                     break;
+                case "--disk-activity":
+                    diskActivity = true;
+                    break;
+                case "--disk-auto":
+                    autoCapture = true;
+                    break;
+                case "--disk-data" when value is not null:
+                    diskDirectory = value;
+                    i++;
+                    break;
+                case "--disk-number" when value is not null:
+                    if (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var disk) || !disks.Add(disk))
+                        return (null, $"--disk-number: ожидается уникальный неотрицательный номер, получено «{value}»");
+                    i++;
+                    break;
                 default:
                     return (null, $"незнакомый ключ или нет значения: «{args[i]}»");
             }
@@ -108,7 +128,10 @@ public sealed record ObserverOptions(IPAddress Address, int Port, string Key, st
                 keepMarkedDays is { } markedDays ? TimeSpan.FromDays(markedDays) : d.MarkedAge);
         }
 
-        return (new ObserverOptions(address, port, key, data, program, retention, networks, watch), null);
+        var telemetry = diskActivity || diskDirectory is not null || disks.Count != 0
+            ? new DiskTelemetrySettings(diskDirectory, disks.Count == 0 ? null : [.. disks], autoCapture, diskActivity)
+            : null;
+        return (new ObserverOptions(address, port, key, data, program, retention, networks, watch, telemetry), null);
     }
 
     private static bool TryParseEndpoint(string text, out IPAddress address, out int port)

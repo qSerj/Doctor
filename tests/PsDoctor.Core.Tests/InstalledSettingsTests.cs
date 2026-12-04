@@ -108,4 +108,33 @@ public sealed class InstalledSettingsTests
         Assert.Null(настройки.ProgramPath);
         Assert.Equal(8192L * 1024 * 1024, настройки.Retention.Bytes);
     }
+
+    [Fact]
+    public void Диски_настраиваются_в_общем_файле_а_старые_настройки_сохраняют_режим()
+    {
+        Assert.Null(InstalledSettings.Parse("{}").Settings!.DiskTelemetry);
+        var (настройки, ошибка) = InstalledSettings.Parse("""
+            { "diskActivity": { "enabled": true, "disks": [1, 3], "directory": "D:\\PsDoctor\\disks" } }
+            """);
+
+        Assert.Null(ошибка);
+        var диски = Assert.IsType<DiskTelemetrySettings>(настройки!.DiskTelemetry);
+        Assert.Equal([1, 3], диски.Disks!);
+        Assert.Equal(@"D:\PsDoctor\disks", диски.Directory);
+        Assert.False(диски.AutoCapture);
+    }
+
+    [Fact]
+    public void Пауза_дискового_сбора_сохраняет_путь_к_истории_и_режим_процессов()
+    {
+        var (настройки, ошибка) = InstalledSettings.Parse("""
+            { "diskActivity": { "enabled": false, "processMonitoring": true, "directory": "D:\\PsDoctor\\disks" } }
+            """);
+
+        Assert.Null(ошибка);
+        var диски = Assert.IsType<DiskTelemetrySettings>(настройки!.DiskTelemetry);
+        Assert.False(диски.Enabled);
+        Assert.True(диски.AutoCapture);
+        Assert.Equal(@"D:\PsDoctor\disks", диски.Directory);
+    }
 }

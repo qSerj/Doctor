@@ -6,7 +6,10 @@
     <DataTemplate x:Key="DiskWriteRow">
       <Grid ColumnDefinitions="155,*,88,76" Margin="4,2,4,2">
         <TextBlock Text="{Binding ProcessLabel}" TextTrimming="CharacterEllipsis" />
-        <SelectableTextBlock Grid.Column="1" Text="{Binding Path}" TextWrapping="Wrap" Margin="4,0,8,0" />
+        <StackPanel Grid.Column="1" Margin="4,0,8,0">
+          <SelectableTextBlock Text="{Binding Target}" TextWrapping="Wrap" />
+          <SelectableTextBlock Text="{Binding CommandLine}" IsVisible="{Binding HasCommandLine}" TextWrapping="Wrap" />
+        </StackPanel>
         <TextBlock Grid.Column="2" Text="{Binding Size}" HorizontalAlignment="Right" />
         <TextBlock Grid.Column="3" Text="{Binding OperationsLabel}" HorizontalAlignment="Right" />
       </Grid>
@@ -15,15 +18,7 @@
 
   <Grid RowDefinitions="Auto,Auto,Auto,154,Auto,*" Margin="4" RowSpacing="6">
     <Grid Grid.Row="0" ColumnDefinitions="*,96,114,Auto,Auto" ColumnSpacing="6">
-      <ComboBox ItemsSource="{Binding Sources}" SelectedItem="{Binding SelectedSource, Mode=OneWay}"
-                PlaceholderText="Компьютер" SelectionChanged="ИсточникВыбран" HorizontalAlignment="Stretch"
-                IsEnabled="{Binding !Busy}">
-        <ComboBox.ItemTemplate>
-          <DataTemplate>
-            <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Folder}" />
-          </DataTemplate>
-        </ComboBox.ItemTemplate>
-      </ComboBox>
+      <CheckBox Content="Открыть архив" IsChecked="{Binding ShowArchive, Mode=TwoWay}" IsEnabled="{Binding !Busy}" />
       <ComboBox Grid.Column="1" ItemsSource="{Binding Disks}" SelectedItem="{Binding SelectedDisk, Mode=TwoWay}"
                 PlaceholderText="Диск" HorizontalAlignment="Stretch">
         <ComboBox.ItemTemplate>
@@ -33,7 +28,7 @@
         </ComboBox.ItemTemplate>
       </ComboBox>
       <ComboBox Grid.Column="2" ItemsSource="{Binding Periods}" SelectedItem="{Binding Period, Mode=TwoWay}"
-                HorizontalAlignment="Stretch" ToolTip.Tip="Период до последней сводки">
+                HorizontalAlignment="Stretch">
         <ComboBox.ItemTemplate>
           <DataTemplate>
             <TextBlock Text="{Binding Name}" />
@@ -44,13 +39,30 @@
       <Button Grid.Column="4" Content="Сохранить отчёт" Click="СохранитьОтчёт" IsEnabled="{Binding CanExport}" />
     </Grid>
 
-    <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="6">
-      <TextBox Name="ИмяИсточника" Width="170" PlaceholderText="Имя компьютера" />
+    <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="6" IsVisible="{Binding ShowArchive}">
+      <ComboBox Width="235" ItemsSource="{Binding Sources}" SelectedItem="{Binding SelectedSource, Mode=OneWay}"
+                PlaceholderText="Папка архивов" SelectionChanged="ИсточникВыбран" IsEnabled="{Binding !Busy}">
+        <ComboBox.ItemTemplate>
+          <DataTemplate>
+            <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Folder}" />
+          </DataTemplate>
+        </ComboBox.ItemTemplate>
+      </ComboBox>
+      <TextBox Name="ИмяИсточника" Width="150" PlaceholderText="Имя архива" />
       <Button Content="Добавить папку" Click="ДобавитьПапку" IsEnabled="{Binding !Busy}" />
       <Button Content="Убрать из списка" Click="УбратьИсточник" IsEnabled="{Binding CanRefresh}" />
     </StackPanel>
 
-    <TextBlock Grid.Row="2" Text="{Binding Status}" TextWrapping="Wrap" Foreground="#AEB8C5" />
+    <StackPanel Grid.Row="2" Spacing="3">
+      <TextBlock Text="{Binding SourceStatus}" FontWeight="SemiBold" TextWrapping="Wrap" />
+      <TextBlock Text="{Binding Status}" TextWrapping="Wrap" Foreground="#AEB8C5" />
+      <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding !ShowArchive}">
+        <TextBlock Text="Длительность, с" VerticalAlignment="Center" />
+        <ComboBox ItemsSource="{Binding CaptureDurations}" SelectedItem="{Binding CaptureSeconds, Mode=TwoWay}" />
+        <Button Content="Последить за записью" Click="ЗапуститьЗахват" IsEnabled="{Binding CanCapture}" />
+        <TextBlock Text="{Binding CaptureMode}" VerticalAlignment="Center" Foreground="#AEB8C5" />
+      </StackPanel>
+    </StackPanel>
     <Border Grid.Row="3" BorderBrush="#343C46" BorderThickness="1" CornerRadius="3" Padding="4">
       <views:DiskActivityChart Plot="{Binding Plot}" SelectedCapture="{Binding SelectedCapture, Mode=TwoWay}" />
     </Border>
@@ -58,7 +70,7 @@
 
     <Grid Grid.Row="5" ColumnDefinitions="220,*" ColumnSpacing="8">
       <Grid RowDefinitions="Auto,*" RowSpacing="4">
-        <TextBlock Text="Захваты" FontWeight="SemiBold" />
+        <TextBlock Text="Эпизоды и захваты" FontWeight="SemiBold" />
         <ListBox Grid.Row="1" ItemsSource="{Binding Captures}" SelectedItem="{Binding SelectedCapture, Mode=TwoWay}">
           <ListBox.ItemTemplate>
             <DataTemplate>
@@ -70,49 +82,66 @@
       <Grid Grid.Column="1" RowDefinitions="Auto,*" RowSpacing="4">
         <Grid ColumnDefinitions="*,Auto,54,Auto" ColumnSpacing="5">
           <TextBlock Text="{Binding CaptureStatus}" TextWrapping="Wrap" VerticalAlignment="Center" />
-          <TextBlock Grid.Column="1" Text="Том" VerticalAlignment="Center" />
-          <TextBox Grid.Column="2" Text="{Binding TraceVolume, Mode=TwoWay}" ToolTip.Tip="Том файловых запросов, например C:" />
-          <Button Grid.Column="3" Content="Разобрать" Click="Разобрать" IsEnabled="{Binding CanAnalyze}" />
+          <TextBlock Grid.Column="1" Text="Том" VerticalAlignment="Center" IsVisible="{Binding ShowArchive}" />
+          <TextBox Grid.Column="2" Text="{Binding TraceVolume, Mode=TwoWay}" IsVisible="{Binding ShowArchive}"
+                   ToolTip.Tip="Том файловых запросов, например C:" />
+          <Button Grid.Column="3" Content="{Binding TraceAction}" Click="Разобрать" IsEnabled="{Binding CanAnalyze}"
+                  IsVisible="{Binding ShowArchive}" />
         </Grid>
-        <TabControl Grid.Row="1">
-          <TabItem Header="Процессы">
+        <TabControl Grid.Row="1" Name="ДеталиДиска" SelectedIndex="3">
+          <TabItem Header="Процессы" IsEnabled="{Binding HasCaptureReport}">
             <ScrollViewer>
               <ItemsControl ItemsSource="{Binding SelectedCapture.Report.DiskWritesByProcess}" ItemTemplate="{StaticResource DiskWriteRow}" />
             </ScrollViewer>
           </TabItem>
-          <TabItem Header="Запись на диск по файлам">
+          <TabItem Header="Файлы на диске" IsEnabled="{Binding HasCaptureReport}">
             <ScrollViewer>
               <ItemsControl ItemsSource="{Binding SelectedCapture.Report.DiskWritesByFile}" ItemTemplate="{StaticResource DiskWriteRow}" />
             </ScrollViewer>
           </TabItem>
-          <TabItem Header="Файловые запросы">
+          <TabItem Header="Файловые запросы" IsEnabled="{Binding HasCaptureReport}" IsVisible="{Binding ShowArchive}">
             <ScrollViewer>
               <ItemsControl ItemsSource="{Binding SelectedCapture.Report.FileWritesByFile}" ItemTemplate="{StaticResource DiskWriteRow}" />
             </ScrollViewer>
           </TabItem>
           <TabItem Header="Минутный журнал">
             <Grid RowDefinitions="Auto,*">
-              <Grid ColumnDefinitions="112,*,*,*,76" Margin="4,2,4,2">
+              <Grid ColumnDefinitions="112,*,*,*,92,76" Margin="4,2,4,2">
                 <TextBlock Classes="caption" Text="Конец интервала" />
                 <TextBlock Grid.Column="1" Classes="caption" Text="Чтение" />
                 <TextBlock Grid.Column="2" Classes="caption" Text="Запись" />
                 <TextBlock Grid.Column="3" Classes="caption" Text="Пик записи" />
-                <TextBlock Grid.Column="4" Classes="caption" Text="Пропуски" />
+                <TextBlock Grid.Column="4" Classes="caption" Text="Диск занят" />
+                <TextBlock Grid.Column="5" Classes="caption" Text="Пропуски" />
               </Grid>
               <ListBox Grid.Row="1" ItemsSource="{Binding Minutes}">
                 <ListBox.ItemTemplate>
                   <DataTemplate>
-                    <Grid ColumnDefinitions="112,*,*,*,76">
+                    <Grid ColumnDefinitions="112,*,*,*,92,76">
                       <TextBlock Text="{Binding TimeLabel}" />
                       <TextBlock Grid.Column="1" Text="{Binding ReadSize}" />
                       <TextBlock Grid.Column="2" Text="{Binding WriteSize}" />
                       <TextBlock Grid.Column="3" Text="{Binding PeakWriteSize}" />
-                      <TextBlock Grid.Column="4" Text="{Binding Missing}" />
+                      <TextBlock Grid.Column="4" Text="{Binding BusyLabel}" />
+                      <TextBlock Grid.Column="5" Text="{Binding Missing}" />
                     </Grid>
                   </DataTemplate>
                 </ListBox.ItemTemplate>
               </ListBox>
             </Grid>
+          </TabItem>
+          <TabItem Header="Запись по секундам" IsVisible="{Binding HasTimeline}">
+            <ListBox ItemsSource="{Binding SelectedCapture.Report.Timeline}">
+              <ListBox.ItemTemplate>
+                <DataTemplate>
+                  <Grid ColumnDefinitions="128,*,*" Margin="4,2,4,2">
+                    <TextBlock Text="{Binding TimeLabel}" />
+                    <TextBlock Grid.Column="1" Text="{Binding Size}" />
+                    <TextBlock Grid.Column="2" Text="{Binding Operations}" />
+                  </Grid>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
           </TabItem>
         </TabControl>
       </Grid>

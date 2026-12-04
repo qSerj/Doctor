@@ -10,6 +10,8 @@
 | Настройки машины | `%ProgramData%\PsDoctor\settings.json` | установщик — один раз, дальше инженер |
 | Ключ наблюдателя | `%LOCALAPPDATA%\PsDoctor\observer.key` | сторож при первом запуске |
 | Журналы сеансов | `%LOCALAPPDATA%\PsDoctor\observer\sessions` | наблюдатель и помощник ETW |
+| Минутные сводки дисков | `%LOCALAPPDATA%\PsDoctor\observer\disks` или `diskActivity.directory` | наблюдатель |
+| Отчёты коротких захватов диска | `%LOCALAPPDATA%\PsDoctor\observer\sessions\etw\disk-captures` | помощник ETW |
 | Журнал сторожа | `%LOCALAPPDATA%\PsDoctor\observer\watchdog.jsonl` | сторож |
 | События журнала Windows о ProShow и закладка опроса | `%LOCALAPPDATA%\PsDoctor\observer\sessions\windows-events.jsonl`, `windows-events.bookmark` | наблюдатель |
 | Минидампы `proshow.exe` и `fvideo.exe` | `%LOCALAPPDATA%\PsDoctor\dumps`, не больше 5 на программу | Windows по ключу `LocalDumps`; ключ — установщик, каталог — сторож |
@@ -30,6 +32,12 @@
 App при входе запускается ярлыком автозагрузки с `--tray` — только значок, без окна. Ярлык запускает проводник, поэтому App и ProShow, открытый из App, идут с обычным приоритетом и без повышения прав. После установки и обновления App инженер запускает сам ярлыком на рабочем столе.
 
 App находит наблюдатель по настройкам и ключу. Переменные `PSDOCTOR_OBSERVER_URL` и `PSDOCTOR_OBSERVER_KEY_FILE`, если заданы, главнее: они для инженера и стенда.
+
+## Наблюдение за дисками
+
+При новой установке дисковый сбор выключен. Для временного наблюдения задайте в `%ProgramData%\PsDoctor\settings.json` блок `"diskActivity": { "enabled": true, "processMonitoring": true }`. `enabled` управляет дисковыми сводками и возможностью захвата по кнопке. `processMonitoring` добавляет автоматические отчёты по процессам с предысторией, путём к EXE и командной строкой. Чтобы остановить оба вида дискового сбора, верните `enabled: false`. После правки перезапустите задачи `\PsDoctor\watchdog` и `\PsDoctor\etw` либо выйдите и снова войдите в Windows.
+
+`"disks": [1]` ограничивает наблюдение диском Windows № 1. Без списка наблюдаются все доступные диски. `"directory": "D:\\PsDoctor\\disks"` переносит минутный журнал в каталог, доступный учётной записи Doctor на запись. При обновлении настройки сохраняются. Если есть прежнее поле `autoCapture`, оно включает новый учёт процессов при отсутствии `processMonitoring`. История видна и после выключения сбора. Доктор удаляет свои дисковые записи старше семи суток и самые старые при превышении лимита 32 МиБ для минутных сводок или 8 МиБ для отчётов. [Пределы наблюдения](../docs/disk-activity.md#порядок-интеграции)
 
 ## Хранение журналов
 

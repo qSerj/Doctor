@@ -9,6 +9,14 @@ public static class ObserverRoutes
 {
     public const string Health = "/health";
 
+    /// <summary>GET <c>?hours=</c>: покрытие, объёмы и состояние сбора по дискам машины.</summary>
+    public const string Disks = "/disks";
+
+    /// <summary>POST: запросить короткое наблюдение ETW за записью на выбранном диске.</summary>
+    public const string DiskCaptures = "/disks/captures";
+
+    public static string DiskCapture(string id) => $"{DiskCaptures}/{Uri.EscapeDataString(id)}";
+
     /// <summary>POST <see cref="RunScenarioRequest"/>: выполнить сценарий.</summary>
     public const string Scenarios = "/scenarios";
 
@@ -131,6 +139,13 @@ public static class ObserverErrors
     /// <summary>Сценарий трогает программу, а сеанс подключён пассивно: принимаются только <c>say</c> и <c>wait</c>.</summary>
     public const string PassiveSession = "passive-session";
     public const string EtwUnavailable = "etw-unavailable";
+    public const string DiskMonitoringDisabled = "disk-monitoring-disabled";
+    public const string DiskNotMonitored = "disk-not-monitored";
+    public const string DiskCapturePending = "disk-capture-pending";
+    public const string DiskCaptureLimit = "disk-capture-limit";
+    public const string DiskCaptureCooldown = "disk-capture-cooldown";
+    public const string DiskCaptureNotStored = "disk-capture-not-stored";
+    public const string DiskMonitoringUnsupported = "disk-monitoring-unsupported";
 
     /// <summary>Запрос не разобран: нет тела, не JSON, кривой номер.</summary>
     public const string BadRequest = "bad-request";

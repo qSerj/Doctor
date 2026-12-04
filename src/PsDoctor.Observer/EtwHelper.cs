@@ -31,7 +31,7 @@ public sealed record EtwSummary(DateTime TimeUtc, int ProcessId, string? File, i
     int? Processes = null);
 
 /// <summary>Сердцебиение помощника: раз в секунду новое время. По его смене мост знает, что помощник жив.</summary>
-public sealed record EtwHeartbeat(int Pid, DateTime TimeUtc);
+public sealed record EtwHeartbeat(int Pid, DateTime TimeUtc, string? DiskProcessState = null, string? DiskProcessError = null);
 
 public static class EtwFiles
 {
@@ -93,7 +93,8 @@ public static class EtwFiles
 /// <summary>Отдельный процесс с повышенными правами держит ETW, а обычный Observer читает его файлы.</summary>
 public static class EtwHelper
 {
-    public static async Task<int> RunAsync(string sessions, CancellationToken cancellationToken = default)
+    public static async Task<int> RunAsync(string sessions, CancellationToken cancellationToken = default,
+        DiskTelemetrySettings? diskSettings = null)
     {
         if (!OperatingSystem.IsWindows()) return 2;
         System.IO.Directory.CreateDirectory(EtwFiles.Directory(sessions));
@@ -103,15 +104,25 @@ public static class EtwHelper
         // его мост увидит сердцебиение и пришлёт новую команду.
         string? seen = CurrentCommandId(sessions);
         EtwCapture? capture = null;
+        var diskQueue = new DiskCaptureQueue(sessions);
+        DiskWriteCapture? diskCapture = null;
+        DiskWriteMonitor? diskMonitor = null;
+        DiskCaptureResult? pendingEpisode = null;
+        var monitorEnabled = diskSettings is { Enabled: true, AutoCapture: true };
+        DateTimeOffset retryMonitorAt = default;
+        string? monitorError = null;
+        string? episodeError = null;
+        DateTimeOffset retrySaveAt = default;
+        string? seenDisk = null;
         var beat = Stopwatch.StartNew();
         WriteHeartbeat(sessions);
         try
         {
             while (!cancellationToken.IsCancellationRequested)
             {
-                if (beat.Elapsed >= TimeSpan.FromSeconds(1))
+                var pollDisks = beat.Elapsed >= TimeSpan.FromSeconds(1);
+                if (pollDisks)
                 {
-                    WriteHeartbeat(sessions);
                     beat.Restart();
                 }
                 EtwCommand? command = null;
@@ -133,6 +144,7 @@ public static class EtwHelper
                     if (command.Action == "start" && SessionIds.IsValid(command.Session)
                         && command.ObserverPid > 0 && command.RootPid >= 0)
                     {
+                        FinishDisk("Захват уступил сеансу наблюдения за ProShow.");
                         try
                         {
                             capture = new EtwCapture(sessions, command);
@@ -159,12 +171,114 @@ public static class EtwHelper
                     capture.Dispose();
                     capture = null;
                 }
+                if (diskCapture is { } current)
+                {
+                    var reason = current.ReaderIssue;
+                    if (!IsAlive(current.Command.ObserverPid)) reason = "Observer остановился во время захвата.";
+                    if (reason is not null || current.Expired) FinishDisk(reason);
+                }
+                if (pollDisks && diskQueue.ReadCommand() is { } disk && disk.Id != seenDisk && disk.HelperPid == Environment.ProcessId)
+                {
+                    seenDisk = disk.Id;
+                    if (diskQueue.ReadResult(disk.Id) is null)
+                    {
+                        var age = DateTimeOffset.UtcNow - disk.At;
+                        if (age < TimeSpan.Zero || age > TimeSpan.FromSeconds(15) || disk.ObserverPid <= 0 || !IsAlive(disk.ObserverPid))
+                            SaveDisk(disk.Result("failed", "Запрос захвата устарел."));
+                        else if (capture is not null || diskCapture is not null)
+                            SaveDisk(disk.Result("busy", "Помощник ETW занят другим захватом."));
+                        else
+                        {
+                            try
+                            {
+                                diskCapture = new DiskWriteCapture(disk);
+                                diskCapture.Start();
+                                diskQueue.Save(disk.Result("running"));
+                            }
+                            catch (Exception e) { FinishDisk(e.Message); }
+                        }
+                    }
+                }
+                if (pollDisks)
+                {
+                    if (monitorEnabled) PollMonitor();
+                    var state = !monitorEnabled ? null : diskMonitor is not null ? "recording"
+                        : monitorError is not null ? "unavailable" : "waiting";
+                    WriteHeartbeat(sessions, state, monitorError ?? episodeError);
+                }
                 await Task.Delay(200, cancellationToken).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
-        finally { capture?.Dispose(); }
+        finally
+        {
+            StopMonitor();
+            FinishDisk("Помощник ETW остановился.");
+            capture?.Dispose();
+        }
         return 0;
+
+        void PollMonitor()
+        {
+            var now = DateTimeOffset.UtcNow;
+            try
+            {
+                if (diskMonitor?.ReaderIssue is { } issue)
+                {
+                    StopMonitor();
+                    monitorError = issue;
+                    retryMonitorAt = now.AddMinutes(1);
+                }
+                if (diskMonitor is null && now >= retryMonitorAt)
+                {
+                    diskMonitor = new DiskWriteMonitor(diskSettings?.Disks);
+                    diskMonitor.Start();
+                    monitorError = null;
+                }
+                pendingEpisode ??= diskMonitor?.Take(now);
+                if (pendingEpisode is { } report && now >= retrySaveAt)
+                {
+                    try
+                    {
+                        diskQueue.Save(report);
+                        pendingEpisode = null;
+                        episodeError = null;
+                    }
+                    catch (Exception error) when (DiskCaptureQueue.StorageError(error))
+                    {
+                        episodeError = $"Не удалось сохранить эпизод: {error.Message}";
+                        retrySaveAt = now.AddSeconds(15);
+                    }
+                }
+            }
+            catch (Exception error) when (IsTraceError(error))
+            {
+                StopMonitor();
+                monitorError = error.Message;
+                retryMonitorAt = now.AddMinutes(1);
+            }
+        }
+
+        void StopMonitor()
+        {
+            var monitor = diskMonitor;
+            diskMonitor = null;
+            try { monitor?.Dispose(); }
+            catch (Exception error) when (IsTraceError(error)) { }
+        }
+
+        void FinishDisk(string? reason)
+        {
+            if (diskCapture is not { } current) return;
+            diskCapture = null;
+            SaveDisk(current.Finish(reason));
+        }
+
+        void SaveDisk(DiskCaptureResult result)
+        {
+            try { diskQueue.Save(result); }
+            catch (Exception e) when (DiskCaptureQueue.StorageError(e)) { }
+        }
     }
 
     /// <summary>Номер команды, лежащей в файле сейчас; нет файла или он не читается — <c>null</c>.</summary>
@@ -180,9 +294,14 @@ public static class EtwHelper
         catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException) { return null; }
     }
 
-    private static void WriteHeartbeat(string sessions)
+    private static bool IsTraceError(Exception error) => error is InvalidOperationException or
+        System.Runtime.InteropServices.COMException or System.ComponentModel.Win32Exception ||
+        DiskJournalRetention.IsStorageError(error);
+
+    private static void WriteHeartbeat(string sessions, string? diskProcessState = null, string? diskProcessError = null)
     {
-        try { EtwFiles.WriteAtomically(EtwFiles.Heartbeat(sessions), new EtwHeartbeat(Environment.ProcessId, DateTime.UtcNow)); }
+        try { EtwFiles.WriteAtomically(EtwFiles.Heartbeat(sessions),
+            new EtwHeartbeat(Environment.ProcessId, DateTime.UtcNow, diskProcessState, diskProcessError)); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             // Пропущенный удар мост переживёт: помощник пропавшим считается только после десяти секунд без смены.

@@ -178,6 +178,15 @@ public sealed class Watchdog
         {
             arguments.Add("--watch");
         }
+        if (settings.DiskTelemetry is { } diskTelemetry)
+        {
+            if (diskTelemetry.Enabled) arguments.Add("--disk-activity");
+            if (diskTelemetry.Enabled && diskTelemetry.AutoCapture) arguments.Add("--disk-auto");
+            if (diskTelemetry.Directory is { } directory)
+                arguments.AddRange(["--disk-data", directory]);
+            foreach (var number in diskTelemetry.Disks ?? [])
+                arguments.AddRange(["--disk-number", number.ToString(CultureInfo.InvariantCulture)]);
+        }
         if (programPath is not null)
         {
             arguments.AddRange(["--program", programPath]);

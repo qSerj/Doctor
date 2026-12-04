@@ -5,6 +5,7 @@
     <RootNamespace>PsDoctor.Observer</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="PsDoctor.Observer.Tests" />
     <PackageReference Include="Microsoft.Diagnostics.Tracing.TraceEvent" />
   </ItemGroup>
   <ItemGroup>
